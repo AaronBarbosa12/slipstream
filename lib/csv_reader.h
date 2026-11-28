@@ -41,8 +41,8 @@ public:
 
 private:
     std::string_view csvString;
-    int startPosition;
-    int endPosition;
+    int firstCommaPosition;
+    int secondCommaPosition;
 };
 
 uint64_t parseTimeStampString(std::string_view timeStampString);

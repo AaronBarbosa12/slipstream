@@ -7,6 +7,25 @@
 
 #include "../lib/csv_reader.h"
 
+TEST(CsvReaderTest, ParseQuoteString) {
+    const Quote first = parseQuoteString("09:30:00.003,Q,SYNTH3,87.37,55,87.49,50,,,");
+    EXPECT_EQ(first.ts_ns, 34'200'003'000'000ULL);
+    EXPECT_EQ(first.symbol, "SYNTH3");
+    EXPECT_EQ(first.bid_px, 873'700);
+    EXPECT_EQ(first.bid_qty, 55u);
+    EXPECT_EQ(first.ask_px, 874'900);
+    EXPECT_EQ(first.ask_qty, 50u);
+}
+
+TEST(CsvReaderTest, ParseTradeString) {
+    const Trade trade = parseTradeString("09:30:00.190,T,SYNTH2,,,,,248.53,65,B");
+    EXPECT_EQ(trade.ts_ns, 34'200'190'000'000ULL);
+    EXPECT_EQ(trade.symbol, "SYNTH2");
+    EXPECT_EQ(trade.px, 2'485'300);
+    EXPECT_EQ(trade.qty, 65u);
+    EXPECT_EQ(trade.aggressor, "B");
+}
+
 TEST(CsvReaderTest, TestparseTimeStampString) {
     EXPECT_EQ(parseTimeStampString("09:30:00.003"), 34'200'003'000'000ULL);
 

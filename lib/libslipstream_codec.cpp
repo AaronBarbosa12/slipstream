@@ -17,23 +17,24 @@ constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
 constexpr double INT64_UPPER_BOUND = 0x1p63;  // Exactly 2^63, the exclusive upper bound.
 
 CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString) {
-    startPosition = 0;
-    endPosition = static_cast<int>(csvString.find(','));
+    firstCommaPosition = -1;
+    secondCommaPosition = static_cast<int>(csvString.find(','));
 }
 
 std::string_view CsvFieldCursor::next() {
-    std::string_view next = csvString.substr(startPosition, endPosition - startPosition);
-    startPosition = endPosition + 1;
-    endPosition = static_cast<int>(csvString.find(',', startPosition + 1));
+    // return the characters between the two commas
+    std::string_view next = csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition -1);
+    firstCommaPosition = secondCommaPosition;
+    secondCommaPosition = static_cast<int>(csvString.find(',', firstCommaPosition + 1));
     return next;
 }
 
 
-void validateParsedField(std::istream& stream, const char* errorMessage) {
+void validateParsedField(std::istringstream& stream, const char* errorMessage) {
     // We fail if the stringstreams fail bit is set OR
     // there are unread characters remaining
     if (stream.fail() || stream.peek() != std::char_traits<char>::eof()) {
-        throw std::invalid_argument(errorMessage);
+        throw std::invalid_argument(std::string(errorMessage) + ": '" + stream.str() + "'");
     }
 }
 
@@ -55,7 +56,7 @@ int64_t parsePriceString(std::string_view priceString) {
     // Perform a separate validation to make sure the scaled value will fit in an int64_t
     const double scaledValue = PRICE_MULTIPLIER * price;
     if (!std::isfinite(scaledValue) || scaledValue < -INT64_UPPER_BOUND || scaledValue >= INT64_UPPER_BOUND) {
-        throw std::invalid_argument("Price exceeds int64_t range");
+        throw std::invalid_argument("Price exceeds int64_t range: '" + ss.str() + "'");
     }
 
     return static_cast<int64_t>(scaledValue);
@@ -133,20 +134,20 @@ Trade parseTradeString(std::string_view tradeString) {
 }
 
 std::variant<Quote, Trade> parseCSVRow(std::string_view line) {
-        // Is the current line a quote or a trade?
-        CsvFieldCursor csvFieldCursor{line};
-        csvFieldCursor.next(); // skip the timestamp
+    // Is the current line a quote or a trade?
+    CsvFieldCursor csvFieldCursor{line};
+    csvFieldCursor.next(); // skip the timestamp
 
-        std::string_view tradeTypeString = csvFieldCursor.next();
-        if (tradeTypeString == "Q") {
-            return parseQuoteString(line);
-        }
-        else if (tradeTypeString == "T") {
-            return parseTradeString(line);
-        }
-        else {
-            throw std::runtime_error("Invalid trade type");
-        }
+    std::string_view tradeTypeString = csvFieldCursor.next();
+    if (tradeTypeString == "Q") {
+        return parseQuoteString(line);
+    }
+    else if (tradeTypeString == "T") {
+        return parseTradeString(line);
+    }
+    else {
+        throw std::runtime_error("Invalid trade type");
+    }
 }
 
 CsvReader::CsvReader() {
