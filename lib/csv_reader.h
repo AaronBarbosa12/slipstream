@@ -34,15 +34,23 @@ private:
     std::ifstream fileStream_;
 };
 
+// Reads one CSV row from left to right, treating each comma as a separator.
 class CsvFieldCursor {
 public:
     CsvFieldCursor(std::string_view CSVString);
+
+    // Returns a view of the next field and advances past it. Each field is a
+    // comma-separated value, representing a different quantity:
+    //
+    // Timestamp,Type,Symbol,BidPrice,BidQty,AskPrice,AskQty,Price,Qty,Aggressor
+    //
+    // Note: Adjacent commas and a trailing comma produce empty field
     std::string_view next();
 
 private:
-    std::string_view csvString;
-    int firstCommaPosition;
-    int secondCommaPosition;
+    std::string_view csvString; // Provided by the caller
+    int firstCommaPosition;     // Comma before the next field, initially -1.
+    int secondCommaPosition;    // Comma separating the current field from the next one
 };
 
 uint64_t parseTimeStampString(std::string_view timeStampString);

@@ -22,7 +22,7 @@ CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString)
 }
 
 std::string_view CsvFieldCursor::next() {
-    // return the characters between the two commas
+    // return characters between the two commas (as a string_view)
     std::string_view next = csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition -1);
     firstCommaPosition = secondCommaPosition;
     secondCommaPosition = static_cast<int>(csvString.find(',', firstCommaPosition + 1));
