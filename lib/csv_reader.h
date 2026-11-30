@@ -8,21 +8,27 @@
 #include <variant>
 
 struct Quote {
-    std::string symbol; // TODO: DO We need to make this into a char?
+    char symbol[12];
     uint64_t ts_ns; // Nanoseconds since Unix epoch
     uint32_t bid_qty;
     int64_t bid_px; // Fixed point X 10,000
     uint32_t ask_qty;
     int64_t ask_px; // Fixed point X 10,000
+
+    Quote(std::string_view symbolText, uint64_t ts_ns, uint32_t bid_qty,
+          int64_t bid_px, uint32_t ask_qty, int64_t ask_px);
 };
 
 struct Trade {
-    std::string symbol;  // TODO: DO We need to make this into a char?
+    char symbol[12];
     uint64_t ts_ns; // Nanoseconds since Unix epoch
     uint32_t qty;
     int64_t px; // Fixed point X 10,000
-    std::string aggressor; // 'B', 'S', or '?' if unknown, TODO: DO We need to make this into a char? TODO: make into enum?
+    char aggressor; // 'B', 'S', or '?' if unknown, TODO: make into enum?
     //int64_t id; TODO: ImplementTrade identifier
+
+    Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
+          int64_t px, char aggressor);
 };
 
 class CsvReader {

@@ -1,5 +1,7 @@
 #include "csv_reader.h"
 
+#include <cstring>
+
 #include <cmath>
 #include <limits>
 #include <cstdint>
@@ -15,6 +17,20 @@ constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr uint64_t PRICE_MULTIPLIER = 10000;
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
 constexpr double INT64_UPPER_BOUND = 0x1p63;  // Exactly 2^63, the exclusive upper bound.
+
+
+Quote::Quote(std::string_view symbolText, uint64_t ts_ns, uint32_t bid_qty,
+             int64_t bid_px, uint32_t ask_qty, int64_t ask_px)
+    : symbol{}, ts_ns(ts_ns), bid_qty(bid_qty), bid_px(bid_px),
+      ask_qty(ask_qty), ask_px(ask_px) {
+    std::memcpy(symbol, symbolText.data(), symbolText.size());
+}
+
+Trade::Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
+             int64_t px, char aggressor)
+    : symbol{}, ts_ns(ts_ns), qty(qty), px(px), aggressor(aggressor) {
+    std::memcpy(symbol, symbolText.data(), symbolText.size());
+}
 
 CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString) {
     firstCommaPosition = -1;
@@ -79,7 +95,7 @@ Quote parseQuoteString(std::string_view quoteString) {
 
     // Extract symbol
     csvStringIterator.next(); // Skip type
-    std::string symbol = static_cast<std::string>(csvStringIterator.next());
+    const auto symbol = csvStringIterator.next();
 
     // Extract BidPrice
     std::string_view priceString = csvStringIterator.next();
@@ -110,7 +126,7 @@ Trade parseTradeString(std::string_view tradeString) {
     csvFieldCursor.next(); // Skip type
 
     // Extract symbol
-    std::string symbol = static_cast<std::string>(csvFieldCursor.next());
+    const auto symbol = csvFieldCursor.next();
 
     csvFieldCursor.next(); // Skip bid price
     csvFieldCursor.next(); // Skip bid qty
@@ -128,7 +144,10 @@ Trade parseTradeString(std::string_view tradeString) {
     // Extract aggressor
     std::string_view aggressorStringView = csvFieldCursor.next();
 
-    return Trade{symbol, ts_ns, qty, px, static_cast<std::string>(aggressorStringView)};
+    if (aggressorStringView.size() != 1) {
+        throw std::invalid_argument("Trade aggressor must be one character");
+    }
+    return Trade{symbol, ts_ns, qty, px, aggressorStringView.front()};
 }
 
 std::variant<Quote, Trade> parseCSVRow(std::string_view line) {
