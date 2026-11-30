@@ -7,7 +7,7 @@
 #include <iostream>
 #include <sstream>
 #include <chrono>
-#include <charconv>
+#include <spanstream>
 #include <optional>
 #include <stdexcept>
 
@@ -29,45 +29,43 @@ std::string_view CsvFieldCursor::next() {
     return next;
 }
 
-
-void validateParsedField(std::istringstream& stream, const char* errorMessage) {
+void validateParsedField(std::istream& stream, std::string_view field, const char* errorMessage) {
     // We fail if the stringstreams fail bit is set OR
     // there are unread characters remaining
     if (stream.fail() || stream.peek() != std::char_traits<char>::eof()) {
-        throw std::invalid_argument(std::string(errorMessage) + ": '" + stream.str() + "'");
+        throw std::invalid_argument(std::string(errorMessage) + ": '" + std::string(field) + "'");
     }
 }
 
 uint64_t parseTimeStampString(std::string_view timeStampString) {
-    // TODO: Find a way to do this without copying the whole string
-    std::istringstream ss{std::string(timeStampString)};
+    std::ispanstream ss{timeStampString};
     std::chrono::nanoseconds ts;
     ss >> std::chrono::parse("%H:%M:%S", ts);
-    validateParsedField(ss, "Invalid time stamp");
+    validateParsedField(ss, timeStampString, "Invalid time stamp");
     return static_cast<uint64_t>(ts.count());
 }
 
 int64_t parsePriceString(std::string_view priceString) {
-    std::istringstream ss{std::string(priceString)};
+    std::ispanstream ss{priceString};
     double price;
     ss >> price;
-    validateParsedField(ss, "Invalid price input");
+    validateParsedField(ss, priceString, "Invalid price input");
 
     // Perform a separate validation to make sure the scaled value will fit in an int64_t
     const double scaledValue = PRICE_MULTIPLIER * price;
     if (!std::isfinite(scaledValue) || scaledValue < -INT64_UPPER_BOUND || scaledValue >= INT64_UPPER_BOUND) {
-        throw std::invalid_argument("Price exceeds int64_t range: '" + ss.str() + "'");
+        throw std::invalid_argument("Price exceeds int64_t range: " + std::string(priceString));
     }
 
     return static_cast<int64_t>(scaledValue);
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {
-    std::istringstream ss{std::string(quantityString)};
+    std::ispanstream ss{quantityString};
     uint32_t quantity;
     ss >> quantity;
 
-    validateParsedField(ss, "Invalid bid/trade quantity");
+    validateParsedField(ss, quantityString, "Invalid bid/trade quantity");
 
     return quantity;
 }
@@ -176,3 +174,9 @@ std::optional<std::variant<Quote, Trade>> CsvReader::readNextRecord() {
     }
     throw std::runtime_error("Failed to read CSV row");
 }
+
+/*
+std::array<std::byte, QuoteFrameSize> QuoteToByteArray(const Quote& quote) {
+
+}
+*/
