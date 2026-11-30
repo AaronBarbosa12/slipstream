@@ -7,6 +7,13 @@
 #include <string_view>
 #include <variant>
 
+struct FrameHeader {
+    uint16_t body_len;
+    uint8_t msg_type; //`1`=Quote, `2`=Trade, `3`=Heartbeat, `4`=SessionControl |
+    uint8_t type;
+};
+
+#pragma pack(push, 1) // Save current alignment and set to 1-byte
 struct Quote {
     char symbol[12];
     uint64_t ts_ns; // Nanoseconds since Unix epoch
@@ -30,6 +37,7 @@ struct Trade {
     Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
           int64_t px, char aggressor);
 };
+#pragma pack(pop)     // Restore previous alignment
 
 class CsvReader {
 public:

@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(slipstream_codec
         lib/libslipstream_codec.cpp
+        lib/csv_reader.cpp
 )
 
 enable_testing()
@@ -14,6 +15,7 @@ find_package(GTest REQUIRED)
 add_executable(codec_test
         tests/codec_test.cpp
         lib/libslipstream_codec.cpp
+        lib/csv_reader.cpp
 )
 
 target_link_libraries(codec_test PRIVATE GTest::gtest_main)
