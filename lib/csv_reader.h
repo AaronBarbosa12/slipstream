@@ -10,7 +10,7 @@
 struct FrameHeader {
     uint16_t body_len;
     uint8_t msg_type; //`1`=Quote, `2`=Trade, `3`=Heartbeat, `4`=SessionControl |
-    uint8_t type;
+    uint8_t version{1};
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
@@ -22,6 +22,7 @@ struct Quote {
     uint32_t ask_qty;
     int64_t ask_px; // Fixed point X 10,000
 
+    Quote() = default;
     Quote(std::string_view symbolText, uint64_t ts_ns, uint32_t bid_qty,
           int64_t bid_px, uint32_t ask_qty, int64_t ask_px);
 };
