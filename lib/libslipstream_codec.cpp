@@ -2,26 +2,18 @@
 
 #include <cstring>
 
-/*
-Quote ByteArrayToQuote(const std::vector<std::byte>& bytes) {
-    if constexpr(std::endian::native != std::endian::little) {
-        throw std::logic_error("Not implemented: Decoding only supported on little-endian devices");
-    }
-
-    Quote quote{};
-    std::memcpy(&quote, bytes.data() + sizeof(FrameHeader), sizeof(Quote));
-    return quote;
+Quote::Quote(std::string_view symbolText, uint64_t ts_ns, uint32_t bid_qty,
+             int64_t bid_px, uint32_t ask_qty, int64_t ask_px)
+    : symbol{}, ts_ns(ts_ns), bid_qty(bid_qty), bid_px(bid_px),
+      ask_qty(ask_qty), ask_px(ask_px) {
+    std::memcpy(symbol, symbolText.data(), symbolText.size());
 }
-*/
-// std::vector<std::byte> messageToByteArray(const Message& message){
-//     //TODO: Should we add support for big endian devices?
-//     if constexpr (std::endian::native != std::endian::little) {
-//         throw std::logic_error("Not implemented: Encoding only supported on little-endian devices");
-//     }
-//     FrameHeader frameHeader{sizeof(Message), message.frameType};
-//
-//     std::vector<std::byte> bytes(sizeof(frameHeader) + sizeof(frameHeader));
-//     std::memcpy(bytes.data(), &frameHeader, sizeof(frameHeader));
-//     std::memcpy(bytes.data() + sizeof(frameHeader), &message, sizeof(message));
-//     return bytes;
-// }
+
+Trade::Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
+             int64_t px, char aggressor)
+    : symbol{}, ts_ns(ts_ns), qty(qty), px(px), aggressor(aggressor) {
+    if (aggressor != 'B' && aggressor != 'S' && aggressor != '?') {
+        throw std::invalid_argument("Trade aggressor must be 'B', 'S', or '?'");
+    }
+    std::memcpy(symbol, symbolText.data(), symbolText.size());
+}
