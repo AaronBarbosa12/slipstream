@@ -26,6 +26,9 @@ Quote::Quote(std::string_view symbolText, uint64_t ts_ns, uint32_t bid_qty,
 Trade::Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
              int64_t px, char aggressor)
     : symbol{}, ts_ns(ts_ns), qty(qty), px(px), aggressor(aggressor) {
+    if (aggressor != 'B' && aggressor != 'S' && aggressor != '?') {
+        throw std::invalid_argument("Trade aggressor must be 'B', 'S', or '?'");
+    }
     std::memcpy(symbol, symbolText.data(), symbolText.size());
 }
 
