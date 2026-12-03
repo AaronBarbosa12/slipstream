@@ -6,26 +6,46 @@
 #include <gtest/gtest.h>
 
 #include "../lib/csv_reader.h"
+#include "../lib/libslipstream_codec.h"
+
+namespace Examples{
+    constexpr std::string_view sampleQuoteRow = "09:30:00.003,Q,SYNTH3,87.37,55,87.49,50,,,";
+
+    void expectSampleQuote(const Quote& quote) {
+        EXPECT_EQ(quote.ts_ns, 34'200'003'000'000ULL);
+        EXPECT_EQ(std::string_view(quote.symbol, sizeof(quote.symbol)),
+                  std::string_view("SYNTH3\0\0\0\0\0\0", 12));
+        EXPECT_EQ(quote.bid_px, 873'700);
+        EXPECT_EQ(quote.bid_qty, 55u);
+        EXPECT_EQ(quote.ask_px, 874'900);
+        EXPECT_EQ(quote.ask_qty, 50u);
+    }
+}
 
 TEST(CsvReaderTest, ParseQuoteString) {
-    const Quote first = parseQuoteString("09:30:00.003,Q,SYNTH3,87.37,55,87.49,50,,,");
-    EXPECT_EQ(first.ts_ns, 34'200'003'000'000ULL);
-    EXPECT_EQ(std::string_view(first.symbol, sizeof(first.symbol)),
-              std::string_view("SYNTH3\0\0\0\0\0\0", 12));
-    EXPECT_EQ(first.bid_px, 873'700);
-    EXPECT_EQ(first.bid_qty, 55u);
-    EXPECT_EQ(first.ask_px, 874'900);
-    EXPECT_EQ(first.ask_qty, 50u);
+    Examples::expectSampleQuote(parseQuoteString(Examples::sampleQuoteRow));
+}
+
+namespace TradeExamples {
+    constexpr std::string_view sampleTradeRow = "09:30:00.190,T,SYNTH2,,,,,248.53,65,B";
+
+    void expectSampleTrade(const Trade& trade) {
+        static int expectedTradeID = 0;
+
+        EXPECT_EQ(trade.ts_ns, 34'200'190'000'000ULL);
+        EXPECT_EQ(std::string_view(trade.symbol, sizeof(trade.symbol)),
+                  std::string_view("SYNTH2\0\0\0\0\0\0", 12));
+        EXPECT_EQ(trade.px, 2'485'300);
+        EXPECT_EQ(trade.qty, 65u);
+        EXPECT_EQ(trade.aggressor, 'B');
+        EXPECT_EQ(trade.getTradeID(), expectedTradeID++);
+    }
 }
 
 TEST(CsvReaderTest, ParseTradeString) {
-    const Trade trade = parseTradeString("09:30:00.190,T,SYNTH2,,,,,248.53,65,B");
-    EXPECT_EQ(trade.ts_ns, 34'200'190'000'000ULL);
-    EXPECT_EQ(std::string_view(trade.symbol, sizeof(trade.symbol)),
-              std::string_view("SYNTH2\0\0\0\0\0\0", 12));
-    EXPECT_EQ(trade.px, 2'485'300);
-    EXPECT_EQ(trade.qty, 65u);
-    EXPECT_EQ(trade.aggressor, 'B');
+    TradeExamples::expectSampleTrade(parseTradeString(TradeExamples::sampleTradeRow));
+    // Run again to make sure the tradeID gets incremented
+    TradeExamples::expectSampleTrade(parseTradeString(TradeExamples::sampleTradeRow));
 }
 
 TEST(CsvReaderTest, TestparseTimeStampString) {
@@ -76,3 +96,10 @@ TEST(CsvReaderTest, TestQuantityString) {
     constexpr std::uint64_t maxQuantity = std::numeric_limits<std::uint32_t>::max();
     EXPECT_THROW(parseQuantityString(std::to_string(maxQuantity + 1)), std::invalid_argument);
 }
+/*
+TEST(CsvReaderTest, TestEncodingDecoding) {
+    const Quote quote = parseQuoteString(Examples::sampleQuoteRow);
+    const auto byteArray = messageToByteArray<Quote>(quote);
+    Examples::expectSampleQuote(byteArrayToMessage<Quote>(byteArray));
+}
+*/

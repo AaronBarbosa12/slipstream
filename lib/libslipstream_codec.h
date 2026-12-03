@@ -18,6 +18,7 @@ enum class FrameType : std::uint8_t {
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
+// TODO: Make it impossible to initialize these objects in an invalid state
 struct FrameHeader {
     uint16_t body_len;
     uint8_t msg_type; //`1`=Quote, `2`=Trade, `3`=Heartbeat, `4`=SessionControl |
@@ -47,9 +48,44 @@ struct Trade {
     uint32_t qty;
     int64_t px; // Fixed point X 10,000
     char aggressor; // 'B', 'S', or '?' if unknown
-    //int64_t id; TODO: ImplementTrade identifier
 
+    Trade() = default;
     Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty,
           int64_t px, char aggressor);
+    const int64_t getTradeID() const;
+private:
+    inline static constinit int currentTradeId = 0;
+    int64_t id;
 };
 #pragma pack(pop)     // Restore previous alignment
+/*
+template <typename T>
+concept SendableMessage = requires{
+    typename std::integral_constant<FrameType, T::frameType>;
+};
+
+template <SendableMessage T>
+std::vector<std::byte> messageToByteArray(const T& message){
+    //TODO: Should we add support for big endian devices?
+    if constexpr (std::endian::native != std::endian::little) {
+        // throw std::logic_error("Not implemented: Encoding only supported on little-endian devices");
+    }
+    FrameHeader frameHeader{sizeof(T),  std::to_underlying(message.frameType), 1};
+
+    std::vector<std::byte> bytes(sizeof(frameHeader) + sizeof(T));
+    std::memcpy(bytes.data(), &frameHeader, sizeof(frameHeader));
+    std::memcpy(bytes.data() + sizeof(frameHeader), &message, sizeof(message));
+    return bytes;
+}
+
+template <SendableMessage T>
+T byteArrayToMessage(const std::vector<std::byte>& bytes) {
+    if constexpr(std::endian::native != std::endian::little) {
+        throw std::logic_error("Not implemented: Decoding only supported on little-endian devices");
+    }
+
+    T message{};
+    std::memcpy(&message, bytes.data() + sizeof(FrameHeader), sizeof(T));
+    return message;
+}
+*/
