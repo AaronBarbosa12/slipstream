@@ -58,7 +58,6 @@ private:
     int64_t id;
 };
 #pragma pack(pop)     // Restore previous alignment
-/*
 template <typename T>
 concept SendableMessage = requires{
     typename std::integral_constant<FrameType, T::frameType>;
@@ -88,4 +87,3 @@ T byteArrayToMessage(const std::vector<std::byte>& bytes) {
     std::memcpy(&message, bytes.data() + sizeof(FrameHeader), sizeof(T));
     return message;
 }
-*/
