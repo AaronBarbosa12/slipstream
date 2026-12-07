@@ -2,12 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
-#include "libslipstream_codec.h"
-#include <cstring>
-#include <stdexcept>
 #include <string_view>
-#include <utility>
 
 
 enum class FrameType : std::uint8_t {
@@ -58,32 +55,14 @@ private:
     int64_t id;
 };
 #pragma pack(pop)     // Restore previous alignment
+
 template <typename T>
 concept SendableMessage = requires{
     typename std::integral_constant<FrameType, T::frameType>;
 };
 
 template <SendableMessage T>
-std::vector<std::byte> messageToByteArray(const T& message){
-    //TODO: Should we add support for big endian devices?
-    if constexpr (std::endian::native != std::endian::little) {
-        // throw std::logic_error("Not implemented: Encoding only supported on little-endian devices");
-    }
-    FrameHeader frameHeader{sizeof(T),  std::to_underlying(message.frameType), 1};
-
-    std::vector<std::byte> bytes(sizeof(frameHeader) + sizeof(T));
-    std::memcpy(bytes.data(), &frameHeader, sizeof(frameHeader));
-    std::memcpy(bytes.data() + sizeof(frameHeader), &message, sizeof(message));
-    return bytes;
-}
+std::vector<std::byte> messageToByteArray(const T& message);
 
 template <SendableMessage T>
-T byteArrayToMessage(const std::vector<std::byte>& bytes) {
-    if constexpr(std::endian::native != std::endian::little) {
-        throw std::logic_error("Not implemented: Decoding only supported on little-endian devices");
-    }
-
-    T message{};
-    std::memcpy(&message, bytes.data() + sizeof(FrameHeader), sizeof(T));
-    return message;
-}
+T byteArrayToMessage(const std::vector<std::byte>& bytes);
