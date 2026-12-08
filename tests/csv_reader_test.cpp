@@ -69,16 +69,3 @@ TEST(CsvReaderTest, TestQuantityString) {
     constexpr std::uint64_t maxQuantity = std::numeric_limits<std::uint32_t>::max();
     EXPECT_THROW(parseQuantityString(std::to_string(maxQuantity + 1)), std::invalid_argument);
 }
-
-TEST(CsvReaderTest, TestQuoteEncodingDecoding) {
-    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
-    const auto byteArray = messageToByteArray<Quote>(quote);
-    QuoteExamples::expectSampleQuote(byteArrayToMessage<Quote>(byteArray));
-}
-
-TEST(CsvReaderTest, TestTradeEncodingDecoding) {
-    const Trade trade = parseTradeString(TradeExamples::sampleTradeRow);
-    const auto byteArray = messageToByteArray<Trade>(trade);
-    const Trade decoded = byteArrayToMessage<Trade>(byteArray);
-    TradeExamples::expectSampleTrade(decoded);
-}

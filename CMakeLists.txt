@@ -13,7 +13,8 @@ enable_testing()
 find_package(GTest REQUIRED)
 
 add_executable(codec_test
-        tests/codec_test.cpp
+        tests/csv_reader_test.cpp
+        tests/libslipstream_codec_test.cpp
         lib/libslipstream_codec.cpp
         lib/csv_reader.cpp
 )
