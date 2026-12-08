@@ -2,9 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <type_traits>
 #include <vector>
 #include <string_view>
+#include <utility>
 
 
 enum class FrameType : std::uint8_t {
@@ -62,7 +65,26 @@ concept SendableMessage = requires{
 };
 
 template <SendableMessage T>
-std::vector<std::byte> messageToByteArray(const T& message);
+std::unique_ptr<std::byte[]> messageToByteArray(const T& message){
+    //TODO: Should we add support for big endian devices?
+    if constexpr (std::endian::native != std::endian::little) {
+        throw std::logic_error("Not implemented: Encoding only supported on little-endian devices");
+    }
+    FrameHeader frameHeader{sizeof(T),  std::to_underlying(message.frameType), 1};
+
+    std::unique_ptr<std::byte[]> bytes = std::make_unique<std::byte[]>(sizeof(FrameHeader) + sizeof(T));
+    std::memcpy(bytes.get(), &frameHeader, sizeof(frameHeader));
+    std::memcpy(bytes.get() + sizeof(frameHeader), &message, sizeof(message));
+    return bytes;
+}
 
 template <SendableMessage T>
-T byteArrayToMessage(const std::vector<std::byte>& bytes);
+T byteArrayToMessage(std::byte* bytesPtr) {
+    if constexpr(std::endian::native != std::endian::little) {
+        throw std::logic_error("Not implemented: Decoding only supported on little-endian devices");
+    }
+
+    T message{};
+    std::memcpy(&message, bytesPtr + sizeof(FrameHeader), sizeof(T));
+    return message;
+}

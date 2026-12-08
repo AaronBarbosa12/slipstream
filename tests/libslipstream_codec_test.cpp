@@ -7,12 +7,13 @@
 TEST(SlipstreamCodecTest, TestQuoteEncodingDecoding) {
     const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
     const auto byteArray = messageToByteArray<Quote>(quote);
-    QuoteExamples::expectSampleQuote(byteArrayToMessage<Quote>(byteArray));
+    const Quote decodedQuote = byteArrayToMessage<Quote>(byteArray.get());
+    QuoteExamples::expectSampleQuote(decodedQuote);
 }
 
 TEST(SlipstreamCodecTest, TestTradeEncodingDecoding) {
     const Trade trade = parseTradeString(TradeExamples::sampleTradeRow);
     const auto byteArray = messageToByteArray<Trade>(trade);
-    const Trade decoded = byteArrayToMessage<Trade>(byteArray);
-    TradeExamples::expectSampleTrade(decoded);
+    const Trade decodedTrade = byteArrayToMessage<Trade>(byteArray.get());
+    TradeExamples::expectSampleTrade(decodedTrade);
 }
