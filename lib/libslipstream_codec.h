@@ -9,7 +9,7 @@
 #include <type_traits>
 #include <string_view>
 #include <utility>
-
+#include <variant>
 
 enum class FrameType : std::uint8_t {
     Quote = 1,
@@ -43,6 +43,7 @@ struct Quote {
           ask_qty(ask_qty), ask_px(ask_px) {
         std::memcpy(symbol, symbolText.data(), symbolText.size());
     }
+    bool operator==(const Quote&) const = default;
 };
 
 struct Trade {
@@ -64,6 +65,7 @@ struct Trade {
         std::memcpy(symbol, symbolText.data(), symbolText.size());
         id = currentTradeId++;
     }
+    bool operator==(const Trade&) const = default;
 
     const int64_t getTradeID() const {
         return id;
@@ -103,3 +105,5 @@ T byteArrayToMessage(std::byte* bytesPtr) {
     std::memcpy(&message, bytesPtr + sizeof(FrameHeader), sizeof(T));
     return message;
 }
+
+using Message = std::variant<Quote, Trade>;
