@@ -1,6 +1,7 @@
 #ifndef SLIPSTREAM_NETWORKING_H
 #define SLIPSTREAM_NETWORKING_H
 
+#include <deque>
 #include <functional>
 
 #include "libslipstream_codec.h"
@@ -17,16 +18,39 @@ public:
     virtual int GetData(std::byte* bytePtr, int maxLength) = 0;
 };
 
+inline size_t getMessageSize(const Message& message) {
+    return std::visit([](const auto& msg) {return sizeof(msg);}, message);
+}
 class ByteStreamSimulator : public IByteStream {
 public:
-    ByteStreamSimulator(const std::variant<Quote, Trade>& message) {
-        //invokes a callable object on the currently active
-        //value inside one or more std::variant objects.
-        buffer = std::move(std::visit([](const auto& msg) {return messageToByteArray(msg);}, message));
+    // ByteStreamSimulator(const std::variant<Quote, Trade>& message) {
+    //     // std::visit invokes a callable object on the currently active
+    //     // value inside one or more std::variant objects.
+    //     buffer = std::move(std::visit([](const auto& msg) {return messageToByteArray(msg);}, message));
+    //     posByteStream = buffer.get();
+    //     endOfByteStream = buffer.get() + sizeof(FrameHeader) + std::visit([](const auto& msg) {return sizeof(msg);}, message);
+    // }
+
+    ByteStreamSimulator(const std::vector<Message>& messages) {
+        // Encode all of the messages and write them into a fixed size buffer
+        size_t byteStreamSize = 0;
+        for (const auto& message : messages) {
+            byteStreamSize += sizeof(FrameHeader) + getMessageSize(message);
+        }
+        buffer = std::make_unique<std::byte[]>(byteStreamSize);
+
+        std::byte* bufferWriteHead = buffer.get();
+        for (const Message& message : messages) {
+            const auto bytesWritten = std::visit([bufferWriteHead](const auto& record) {
+                return messageToByteArray(record, bufferWriteHead);
+            }, message);
+            bufferWriteHead += bytesWritten;
+        }
         posByteStream = buffer.get();
-        endOfByteStream = buffer.get() + sizeof(FrameHeader) + std::visit([](const auto& msg) {return sizeof(msg);}, message);
+        endOfByteStream = buffer.get() + byteStreamSize;
     }
 
+    ByteStreamSimulator() = default;
     ByteStreamSimulator(const ByteStreamSimulator&) = delete;
     ByteStreamSimulator& operator=(const ByteStreamSimulator&) = delete;
     ByteStreamSimulator(ByteStreamSimulator&&) = delete;
@@ -34,14 +58,14 @@ public:
     ~ByteStreamSimulator() override = default;
 
     virtual int GetData(std::byte* bytePtr, int maxLength) override {
-        // Copy some random number of bytes into the byte stream
         if (posByteStream >= endOfByteStream) {
             return -1;
         }
-
+        // If there's bytes remaining, copy some random number
+        // of bytes into the byte stream (to simulate a TCP stream)
         auto remainingBytes = endOfByteStream - posByteStream;
-        // std::uniform_int_distribution<> distrib(1, std::min(static_cast<long>(maxLength), remainingBytes));
-        const int numBytesToCopy = remainingBytes;// distrib(engine);
+        std::uniform_int_distribution<> distrib(1, std::min(maxLength, static_cast<int>(remainingBytes)));
+        const int numBytesToCopy = distrib(engine);
 
         std::memcpy(bytePtr, posByteStream, numBytesToCopy);
         posByteStream += numBytesToCopy;
@@ -89,16 +113,17 @@ public:
         constexpr uint16_t bufferAllocationSize = std::numeric_limits<uint16_t>::max();
         auto bytes = std::make_unique<std::byte[]>(bufferAllocationSize);
 
-        int totalReceivedBytes = 0; // How many bytes have been read into the buffer so far
+        uint16_t totalReceivedBytes = 0; // How many bytes have been read into the buffer so far
         uint16_t messageSize{}; // Expected length of current message (not including header)
         FrameHeader header;
 
         while (true) {
-            constexpr size_t frameSize = sizeof(header);
+            constexpr uint16_t frameSize = sizeof(header);
 
+            uint16_t numBytesToRead = messageSize - (totalReceivedBytes - frameSize);
             auto numBytesReceived = _byteStreamProvider->GetData(
                 bytes.get() + totalReceivedBytes,
-                bufferAllocationSize//totalReceivedBytes < frameSize ? bufferAllocationSize : (messageSize - (totalReceivedBytes - frameSize))
+                totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
                 // ^ if true, we don't know the true messageSize yet (haven't received the full header yet),
                 // so instead just grab as many bytes as we can. If false, read out just enough to get the next message
             );
@@ -127,14 +152,22 @@ public:
                 onMessage(reconstructedMessage);
 
                 // Get ready to receive the next message
-                // std::memmove(
-                //     bytes.get(), //Destination
-                //     bytes.get() + (frameSize + messageSize), // Source
-                //     totalReceivedBytes - (messageSize + frameSize)// Amount to move
-                // );
-                // totalReceivedBytes -= (messageSize + frameSize);
-                // messageSize = 0;
-                // header = FrameHeader();
+
+                // Move the next message to the start of the buffer
+                std::memmove(
+                    bytes.get(), //Destination
+                    bytes.get() + (frameSize + messageSize), // Source
+                    totalReceivedBytes - (messageSize + frameSize)// Amount to move
+                );
+                totalReceivedBytes -= (messageSize + frameSize);
+                if (totalReceivedBytes >= frameSize){
+                    std::memcpy(&header, bytes.get(), frameSize);
+                    messageSize = header.body_len;
+                }
+                else {
+                    messageSize = 0;
+                    header = FrameHeader();
+                }
             }
         }
 

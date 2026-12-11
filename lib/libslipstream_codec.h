@@ -94,6 +94,18 @@ std::unique_ptr<std::byte[]> messageToByteArray(const T& message){
     std::memcpy(bytes.get() + sizeof(frameHeader), &message, sizeof(message));
     return bytes;
 }
+template <SendableMessage T>
+size_t messageToByteArray(const T& message, std::byte* destination) {
+    if constexpr (std::endian::native != std::endian::little) {
+        throw std::logic_error("Encoding only supported on little-endian devices");
+    }
+
+    FrameHeader frameHeader{sizeof(T),  std::to_underlying(message.frameType), 1};
+
+    std::memcpy(destination, &frameHeader, sizeof(frameHeader));
+    std::memcpy(destination + sizeof(frameHeader), &message, sizeof(T));
+    return sizeof(FrameHeader) + sizeof(T);
+}
 
 template <SendableMessage T>
 T byteArrayToMessage(std::byte* bytesPtr) {

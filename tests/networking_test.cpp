@@ -1,4 +1,4 @@
-#include "message_examples.h"
+#include <vector>
 #include <gtest/gtest.h>
 
 #include "../lib/csv_reader.h"
@@ -6,14 +6,22 @@
 #include "../lib/networking.h"
 
 TEST(NetworkTest, TestByteStreamSimulator) {
-    const Trade trade = parseTradeString(TradeExamples::sampleTradeRow);
+    // Read a few entries from the CSV and see if we can accurately read them out
+    // with the ByteStreamHandler
+    CsvReader reader;
+    std::vector<Message> records;
+    for (int i = 0; i < 3; ++i) {
+        const auto record = reader.readNextRecord();
+        ASSERT_TRUE(record.has_value()) << "Missing CSV record " << i + 1;
+        records.push_back(*record);
+    }
 
-    ByteStreamSimulator byteStreamSimulator(trade);
+    ByteStreamSimulator byteStreamSimulator(records);
     ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
 
-    Trade reconstrucedTrade{};
-    byteStreamHandler.start([&reconstrucedTrade](const Message& msg)->void {
-        reconstrucedTrade = get<Trade>(msg);
+    std::vector<Message> received;
+    byteStreamHandler.start([&received](const Message& msg) {
+        received.push_back(msg);
     });
-    EXPECT_EQ(reconstrucedTrade, trade);
+    EXPECT_EQ(received, records);
 }
