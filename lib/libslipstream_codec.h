@@ -16,7 +16,7 @@ enum class FrameType : std::uint8_t {
     Trade = 2,
     Heartbeat = 3,
     SessionControl = 4,
-    NewOrder = 5
+    NewOrder = 10
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
