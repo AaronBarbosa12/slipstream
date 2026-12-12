@@ -57,7 +57,7 @@ public:
         // of bytes into the byte stream (to simulate a TCP stream)
         const uint16_t remainingBytes = endOfByteStream - posByteStream;
         std::uniform_int_distribution<uint16_t> distribution(1, std::min(maxLength, remainingBytes));
-        const uint16_t numBytesToCopy = std::min(maxLength, remainingBytes);//distribution(engine);
+        const uint16_t numBytesToCopy = distribution(engine);
 
         std::memcpy(bytePtr, posByteStream, numBytesToCopy);
         posByteStream += numBytesToCopy;
@@ -121,7 +121,7 @@ public:
             uint16_t numBytesToRead = messageSize - (totalReceivedBytes - frameSize);
             auto numBytesReceived = _byteStreamProvider->GetData(
                 bytes.get() + totalReceivedBytes,
-                bufferAllocationSize//totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
+                totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
                 // ^ if true, we don't know the true messageSize yet (haven't received the full header yet),
                 // so instead just grab as many bytes as we can. If false, read out just enough to get the next message
             );
