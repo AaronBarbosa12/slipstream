@@ -16,6 +16,7 @@ enum class FrameType : std::uint8_t {
     Trade = 2,
     Heartbeat = 3,
     SessionControl = 4,
+    NewOrder = 5
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
@@ -74,6 +75,34 @@ private:
     inline static constinit int currentTradeId = 0;
     int64_t id;
 };
+
+struct Heartbeat {
+    static constexpr FrameType frameType = FrameType::Heartbeat;
+    uint64_t ts_ns; // Nanoseconds since Unix epoch
+    bool operator==(const Heartbeat&) const = default;
+};
+
+struct SessionControl {
+    static constexpr FrameType frameType = FrameType::SessionControl;
+
+    uint64_t ts_ns; // Nanoseconds since Unix epoch
+    uint8_t state; // 0= OPEN, 1 = HALT, 2 = CLOSE
+    bool operator==(const SessionControl&) const = default;
+};
+
+struct NewOrder {
+    static constexpr FrameType frameType = FrameType::NewOrder;
+
+    uint64_t client_order_id; //Strictly increasing, unique per process run
+    char symbol[12];
+    char status; // A = Accepted, R = Rejected
+    uint64_t ts_ns; //Your send time, either relative to the trade (harder) or absolute (easier).
+    int64_t trade_id; //The ID associated with the trade that generated this NewOrder.
+    char side; //'B' or 'S'
+    uint32_t qty;
+    int64_t limit_px; // Fixed Point x 1000
+    bool operator==(const NewOrder&) const = default;
+};
 #pragma pack(pop)     // Restore previous alignment
 
 template <typename T>
@@ -118,4 +147,4 @@ T byteArrayToMessage(std::byte* bytesPtr) {
     return message;
 }
 
-using Message = std::variant<Quote, Trade>;
+using Message = std::variant<Quote, Trade, Heartbeat, SessionControl, NewOrder>;

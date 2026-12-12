@@ -134,7 +134,7 @@ Trade parseTradeString(std::string_view tradeString) {
     return Trade{symbol, ts_ns, qty, px, aggressorStringView.front()};
 }
 
-std::variant<Quote, Trade> parseCSVRow(std::string_view line) {
+Message parseCSVRow(std::string_view line) {
     // Is the current line a quote or a trade?
     CsvFieldCursor csvFieldCursor{line};
     csvFieldCursor.next(); // skip the timestamp
@@ -167,7 +167,7 @@ CsvReader::CsvReader() {
     }
 }
 
-std::optional<std::variant<Quote, Trade>> CsvReader::readNextRecord() {
+std::optional<Message> CsvReader::readNextRecord() {
     std::string line;
     if (std::getline(fileStream_, line)) {
         return parseCSVRow(line);

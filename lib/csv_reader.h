@@ -10,7 +10,7 @@
 class CsvReader {
 public:
     CsvReader();
-    std::optional<std::variant<Quote, Trade>> readNextRecord();
+    std::optional<Message> readNextRecord();
 
 private:
     std::ifstream fileStream_;
@@ -40,4 +40,4 @@ int64_t parsePriceString(std::string_view priceString);
 uint32_t parseQuantityString(std::string_view quantityString);
 Quote parseQuoteString(std::string_view quoteString);
 Trade parseTradeString(std::string_view tradeString);
-std::variant<Quote, Trade> parseCSVRow(std::string_view line);
+Message parseCSVRow(std::string_view line);

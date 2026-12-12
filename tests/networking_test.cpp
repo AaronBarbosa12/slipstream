@@ -15,6 +15,7 @@ TEST(NetworkTest, TestByteStreamSimulator) {
         ASSERT_TRUE(record.has_value()) << "Missing CSV record " << i + 1;
         records.push_back(*record);
     }
+    
 
     ByteStreamSimulator byteStreamSimulator(records);
     ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
