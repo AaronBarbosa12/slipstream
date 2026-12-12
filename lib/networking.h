@@ -15,7 +15,7 @@ constexpr int RANDOM_SEED = std::mt19937::default_seed;
 class IByteStream {
 public:
     virtual ~IByteStream() = default;
-    virtual int GetData(std::byte* bytePtr, int maxLength) = 0;
+    virtual std::optional<uint16_t> GetData(std::byte* bytePtr, uint16_t maxLength) = 0;
 };
 
 inline size_t getMessageSize(const Message& message) {
@@ -23,14 +23,6 @@ inline size_t getMessageSize(const Message& message) {
 }
 class ByteStreamSimulator : public IByteStream {
 public:
-    // ByteStreamSimulator(const std::variant<Quote, Trade>& message) {
-    //     // std::visit invokes a callable object on the currently active
-    //     // value inside one or more std::variant objects.
-    //     buffer = std::move(std::visit([](const auto& msg) {return messageToByteArray(msg);}, message));
-    //     posByteStream = buffer.get();
-    //     endOfByteStream = buffer.get() + sizeof(FrameHeader) + std::visit([](const auto& msg) {return sizeof(msg);}, message);
-    // }
-
     ByteStreamSimulator(const std::vector<Message>& messages) {
         // Encode all of the messages and write them into a fixed size buffer
         size_t byteStreamSize = 0;
@@ -57,15 +49,15 @@ public:
     ByteStreamSimulator& operator=(ByteStreamSimulator&&) = delete;
     ~ByteStreamSimulator() override = default;
 
-    virtual int GetData(std::byte* bytePtr, int maxLength) override {
+    virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
         if (posByteStream >= endOfByteStream) {
-            return -1;
+            return std::nullopt;
         }
         // If there's bytes remaining, copy some random number
         // of bytes into the byte stream (to simulate a TCP stream)
-        auto remainingBytes = endOfByteStream - posByteStream;
-        std::uniform_int_distribution<> distrib(1, std::min(maxLength, static_cast<int>(remainingBytes)));
-        const int numBytesToCopy = distrib(engine);
+        const uint16_t remainingBytes = endOfByteStream - posByteStream;
+        std::uniform_int_distribution<uint16_t> distribution(1, std::min(maxLength, remainingBytes));
+        const uint16_t numBytesToCopy = std::min(maxLength, remainingBytes);//distribution(engine);
 
         std::memcpy(bytePtr, posByteStream, numBytesToCopy);
         posByteStream += numBytesToCopy;
@@ -93,12 +85,18 @@ private:
     IByteStream* _byteStreamProvider;
 
     static Message decodeMessage(std::byte* bytesPtr, uint8_t messageType){
-        std::variant<Quote, Trade> decodedMessage;
+        Message decodedMessage;
         switch (static_cast<FrameType>(messageType)) {
             case FrameType::Quote:
                 return byteArrayToMessage<Quote>(bytesPtr);
             case FrameType::Trade:
                 return byteArrayToMessage<Trade>(bytesPtr);
+            case FrameType::Heartbeat:
+                return byteArrayToMessage<Heartbeat>(bytesPtr);
+            case FrameType::NewOrder:
+                return byteArrayToMessage<NewOrder>(bytesPtr);
+            case FrameType::SessionControl:
+                return byteArrayToMessage<SessionControl>(bytesPtr);
             default:
                 throw std::invalid_argument("Unsupported frame type");
         }
@@ -123,17 +121,17 @@ public:
             uint16_t numBytesToRead = messageSize - (totalReceivedBytes - frameSize);
             auto numBytesReceived = _byteStreamProvider->GetData(
                 bytes.get() + totalReceivedBytes,
-                totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
+                bufferAllocationSize//totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
                 // ^ if true, we don't know the true messageSize yet (haven't received the full header yet),
                 // so instead just grab as many bytes as we can. If false, read out just enough to get the next message
             );
 
-            if (numBytesReceived == -1) {
+            if (!numBytesReceived.has_value() && messageSize == 0){
                 break; //no more data to read out, we're done
             }
-
-            totalReceivedBytes += numBytesReceived;
-
+            if (numBytesReceived) {
+                totalReceivedBytes += numBytesReceived.value();
+            }
             /*
              * Step 1: Decode the message header
              * - totalReceivedBytes >= sizeof(FrameHeader): We've received enough bytes to decode the Header
@@ -148,7 +146,7 @@ public:
              * Step 2: Check whether the whole message has arrived.
              */
             if (messageSize != 0 && (totalReceivedBytes - frameSize) >= messageSize) {
-                auto reconstructedMessage = decodeMessage(bytes.get(), header.msg_type);
+                Message reconstructedMessage = decodeMessage(bytes.get(), header.msg_type);
                 onMessage(reconstructedMessage);
 
                 // Get ready to receive the next message

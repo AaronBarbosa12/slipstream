@@ -32,3 +32,39 @@ namespace TradeExamples {
     }
 }
 
+namespace HeartbeatExamples {
+    inline constexpr Heartbeat sampleHeartbeat{.ts_ns = 34'201'000'000'000ULL};
+
+    inline void expectSampleHeartbeat(const Heartbeat& heartbeat) {
+        EXPECT_EQ(heartbeat, sampleHeartbeat);
+    }
+}
+
+namespace SessionControlExamples {
+    inline constexpr SessionControl sampleSessionControl{
+        .ts_ns = 34'202'000'000'000ULL,
+        .state = 1 // HALT
+    };
+
+    inline void expectSampleSessionControl(const SessionControl& control) {
+        EXPECT_EQ(control, sampleSessionControl);
+    }
+}
+
+namespace NewOrderExamples {
+    inline constexpr NewOrder sampleNewOrder{
+        .client_order_id = 42,
+        .symbol = "SYNTH2",
+        .status = 'A',
+        .ts_ns = 34'200'191'000'000ULL,
+        .trade_id = 7,
+        .side = 'B',
+        .qty = 65,
+        .limit_px = 2'485'300 // 248.53 scaled by 10,000
+    };
+
+    inline void expectSampleNewOrder(const NewOrder& order) {
+        EXPECT_EQ(order, sampleNewOrder);
+    }
+}
+
