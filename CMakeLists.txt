@@ -17,6 +17,8 @@ add_executable(codec_test
         tests/networking_test.cpp
         lib/csv_reader.cpp
         lib/networking.cpp
+        clients/clients.cpp
+        clients/clients.h
 )
 
 target_link_libraries(codec_test PRIVATE GTest::gtest_main)

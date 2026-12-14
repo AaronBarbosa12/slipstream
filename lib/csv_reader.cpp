@@ -38,6 +38,7 @@ void validateParsedField(std::istream& stream, std::string_view field, const cha
 }
 
 uint64_t parseTimeStampString(std::string_view timeStampString) {
+    // TODO: convert to time since unix epoch, otherwise there might be wrap around issues
     std::ispanstream ss{timeStampString};
     std::chrono::nanoseconds ts;
     ss >> std::chrono::parse("%H:%M:%S", ts);
