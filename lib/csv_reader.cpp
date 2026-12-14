@@ -10,12 +10,12 @@
 #include <chrono>
 #include <spanstream>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 
 constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
-constexpr uint64_t PRICE_MULTIPLIER = 10000;
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
-constexpr double INT64_UPPER_BOUND = 0x1p63;  // Exactly 2^63, the exclusive upper bound.
+
 CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString) {
     firstCommaPosition = -1;
     secondCommaPosition = static_cast<int>(csvString.find(','));
@@ -47,18 +47,42 @@ uint64_t parseTimeStampString(std::string_view timeStampString) {
 }
 
 int64_t parsePriceString(std::string_view priceString) {
-    std::ispanstream ss{priceString};
-    double price;
-    ss >> price;
-    validateParsedField(ss, priceString, "Invalid price input");
+    /*
+     * Prices are **fixed-point signed 64-bit integers scaled by 10,000 (so `101.2500` is transmitted as `1012500`).
+     * This is to avoid floating point conversion errors (.3 for example cannot be represented
+     *  perfectly with floating point numbers - this will cause us to drop units
+     *
+     * We implement this by splitting the priceString string at the '.'
+     * Example:
+     *  1) 83.37 becomes int64_t wholeValue = 87 and int64_t decimalValue 37
+     *  2) To convert 83.37, we perform  wholeValue * 10000 + decimalValue * 100
+     *
+     */
+    auto parseInt = [](std::string_view inputString) -> int64_t {
+        int64_t value{};
+        // from_chars parses existing characters without allocating memory
+        auto [ptr, ec] = std::from_chars(
+            inputString.data(), inputString.data() + inputString.size(), value
+        );
 
-    // Perform a separate validation to make sure the scaled value will fit in an int64_t
-    const double scaledValue = PRICE_MULTIPLIER * price;
-    if (!std::isfinite(scaledValue) || scaledValue < -INT64_UPPER_BOUND || scaledValue >= INT64_UPPER_BOUND) {
-        throw std::invalid_argument("Price exceeds int64_t range: " + std::string(priceString));
+        // make sure the string conversion didn't fail AND we converted the whole string
+        if (ec != std::errc() || (ptr != inputString.data() + inputString.size())) {
+            throw std::invalid_argument("Invalid price string");
+        }
+        return value;
+    };
+    size_t decimalPos = priceString.find('.');
+    if (decimalPos == std::string_view::npos) {
+        throw std::invalid_argument("Invalid price string, no decimal point");
     }
 
-    return static_cast<int64_t>(scaledValue);
+    constexpr int64_t WHOLE_PART_SCALE = 10'000;
+    constexpr int64_t DECIMAL_PART_SCALE = 100;
+
+    int64_t wholeValue = parseInt(priceString.substr(0, decimalPos));
+    int64_t decimalValue = parseInt(priceString.substr(decimalPos + 1));
+    int64_t finalPrice = wholeValue * WHOLE_PART_SCALE + decimalValue * DECIMAL_PART_SCALE;
+    return finalPrice;
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {
