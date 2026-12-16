@@ -1,6 +1,7 @@
 #ifndef SLIPSTREAM_NETWORKING_H
 #define SLIPSTREAM_NETWORKING_H
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 
@@ -111,6 +112,11 @@ private:
     std::vector<size_t>::iterator packetSizesIter_;
 
     void validatePacketSizes() const {
+        // Every packet must contain at least one byte.
+        if (std::ranges::contains(packetSizes_, size_t{0})) {
+            throw std::invalid_argument("Packet sizes must be positive");
+        }
+
         const size_t totalPacketSize = std::accumulate(
             packetSizes_.begin(),
             packetSizes_.end(),
@@ -198,7 +204,7 @@ public:
                 numBytesToRead = bufferAllocationSize - totalReceivedBytes;
             }
             else if (messageSize < (totalReceivedBytes - headerSize)) {
-                // no need to read more until we're done parsing the current message
+                // no need to read more until we're done parsing the current message(s)
                 numBytesToRead = 0;
             }
             else {
