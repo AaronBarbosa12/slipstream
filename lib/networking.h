@@ -189,20 +189,35 @@ public:
         FrameHeader header;
 
         while (true) {
-            constexpr uint16_t frameSize = sizeof(header);
+            constexpr uint16_t headerSize= sizeof(header);
 
-            uint16_t numBytesToRead = messageSize - (totalReceivedBytes - frameSize);
-            auto numBytesReceived = _byteStreamProvider->GetData(
-                bytes.get() + totalReceivedBytes,
-                totalReceivedBytes < frameSize ? bufferAllocationSize : numBytesToRead
+            uint16_t numBytesToRead{};
+            if (totalReceivedBytes < headerSize) {
                 // ^ if true, we don't know the true messageSize yet (haven't received the full header yet),
-                // so instead just grab as many bytes as we can. If false, read out just enough to get the next message
-            );
-
-            if (!numBytesReceived.has_value() && messageSize == 0){
-                break; //no more data to read out, we're done
+                // so instead just grab as many bytes as we can.
+                numBytesToRead = bufferAllocationSize - totalReceivedBytes;
             }
-            if (numBytesReceived) {
+            else if (messageSize < (totalReceivedBytes - headerSize)) {
+                // no need to read more until we're done parsing the current message
+                numBytesToRead = 0;
+            }
+            else {
+                numBytesToRead = messageSize - (totalReceivedBytes - headerSize); //read out just enough to get the next message
+            }
+
+            if (numBytesToRead > 0) {
+                std::optional<uint16_t> numBytesReceived = _byteStreamProvider->GetData(
+                    bytes.get() + totalReceivedBytes,
+                    numBytesToRead
+                );
+
+                if (!numBytesReceived.has_value()) {
+                    if (totalReceivedBytes != 0) {
+                        throw std::runtime_error("Stream ended with an incomplete frame");
+                    }
+                    break; //no more data to read out, we're done
+                }
+
                 totalReceivedBytes += numBytesReceived.value();
             }
             /*
@@ -210,15 +225,15 @@ public:
              * - totalReceivedBytes >= sizeof(FrameHeader): We've received enough bytes to decode the Header
              * - messageSize == 0: We haven't decoded the header already
              */
-            if (totalReceivedBytes >= frameSize && messageSize == 0) {
-                std::memcpy(&header, bytes.get(), frameSize);
+            if (totalReceivedBytes >= headerSize&& messageSize == 0) {
+                std::memcpy(&header, bytes.get(), headerSize);
                 messageSize = header.body_len;
             }
 
             /*
              * Step 2: Check whether the whole message has arrived.
              */
-            if (messageSize != 0 && (totalReceivedBytes - frameSize) >= messageSize) {
+            if (messageSize != 0 && (totalReceivedBytes - headerSize) >= messageSize) {
                 Message reconstructedMessage = decodeMessage(bytes.get(), header.msg_type);
                 onMessage(reconstructedMessage);
 
@@ -227,12 +242,12 @@ public:
                 // Move the next message to the start of the buffer
                 std::memmove(
                     bytes.get(), //Destination
-                    bytes.get() + (frameSize + messageSize), // Source
-                    totalReceivedBytes - (messageSize + frameSize)// Amount to move
+                    bytes.get() + (headerSize + messageSize), // Source
+                    totalReceivedBytes - (messageSize + headerSize)// Amount to move
                 );
-                totalReceivedBytes -= (messageSize + frameSize);
-                if (totalReceivedBytes >= frameSize){
-                    std::memcpy(&header, bytes.get(), frameSize);
+                totalReceivedBytes -= (messageSize + headerSize);
+                if (totalReceivedBytes >= headerSize){
+                    std::memcpy(&header, bytes.get(), headerSize);
                     messageSize = header.body_len;
                 }
                 else {
