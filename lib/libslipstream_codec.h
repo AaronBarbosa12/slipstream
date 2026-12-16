@@ -148,3 +148,11 @@ T byteArrayToMessage(std::byte* bytesPtr) {
 }
 
 using Message = std::variant<Quote, Trade, Heartbeat, SessionControl, NewOrder>;
+
+// See definitions in project docs
+static_assert(sizeof(FrameHeader) == 4);
+static_assert(sizeof(Quote) == 44);
+static_assert(sizeof(Trade) == 41);
+static_assert(sizeof(Heartbeat) == 8);
+static_assert(sizeof(SessionControl) == 9);
+static_assert(sizeof(NewOrder) == 50);
