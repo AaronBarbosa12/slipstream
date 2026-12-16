@@ -32,14 +32,22 @@ TEST(CsvReaderTest, TestparseTimeStampString) {
 }
 
 TEST(CsvReaderTest, TestparsePriceString) {
-    EXPECT_EQ(parsePriceString("87.23"), 87.23*10'000);
+    EXPECT_EQ(parsePriceString("87.00"), 870'000);
+    EXPECT_EQ(parsePriceString("87.99"), 879'900);
+    EXPECT_EQ(parsePriceString("87.01"), 870'100);
 
     // Corrupted Price strings
+    EXPECT_THROW(parsePriceString("231.3"), std::invalid_argument);
+    EXPECT_THROW(parsePriceString("231.321"), std::invalid_argument);
+    EXPECT_THROW(parsePriceString("-231.34"), std::invalid_argument);
+    EXPECT_THROW(parsePriceString("231.-34"), std::invalid_argument);
     EXPECT_THROW(parsePriceString("87.23sadasdas"), std::invalid_argument);
     EXPECT_THROW(parsePriceString("crab  "), std::invalid_argument);
     EXPECT_THROW(parsePriceString("3_"), std::invalid_argument);
 
-    EXPECT_THROW(parsePriceString(std::to_string(firstOverflowingWholePrice)), std::invalid_argument);
+    // Overflow test
+    constexpr int64_t maxPrice = std::numeric_limits<int64_t>::max();
+    EXPECT_THROW(parsePriceString(std::to_string(maxPrice) + "1" + ".00"), std::invalid_argument);
 }
 
 TEST(CsvReaderTest, TestQuantityString) {

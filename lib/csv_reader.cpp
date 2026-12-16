@@ -1,7 +1,5 @@
 #include "csv_reader.h"
 
-#include <cstring>
-
 #include <cmath>
 #include <limits>
 #include <cstdint>
@@ -10,8 +8,8 @@
 #include <chrono>
 #include <spanstream>
 #include <optional>
-#include <ranges>
 #include <stdexcept>
+#include <cassert>
 
 constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
@@ -29,7 +27,7 @@ std::string_view CsvFieldCursor::next() {
     return next;
 }
 
-void validateParsedField(std::istream& stream, std::string_view field, const char* errorMessage) {
+void validateStreamExtraction(std::istream& stream, std::string_view field, const char* errorMessage) {
     // We fail if the stringstreams fail bit is set OR
     // there are unread characters remaining
     if (stream.fail() || stream.peek() != std::char_traits<char>::eof()) {
@@ -42,7 +40,7 @@ uint64_t parseTimeStampString(std::string_view timeStampString) {
     std::ispanstream ss{timeStampString};
     std::chrono::nanoseconds ts;
     ss >> std::chrono::parse("%H:%M:%S", ts);
-    validateParsedField(ss, timeStampString, "Invalid time stamp");
+    validateStreamExtraction(ss, timeStampString, "Invalid time stamp");
     return static_cast<uint64_t>(ts.count());
 }
 
@@ -50,39 +48,65 @@ int64_t parsePriceString(std::string_view priceString) {
     /*
      * Prices are **fixed-point signed 64-bit integers scaled by 10,000 (so `101.2500` is transmitted as `1012500`).
      * This is to avoid floating point conversion errors (.3 for example cannot be represented
-     *  perfectly with floating point numbers - this will cause us to drop units
+     *  perfectly with floating point numbers - this will cause us to drop units)
      *
-     * We implement this by splitting the priceString string at the '.'
-     * Example:
-     *  1) 83.37 becomes int64_t wholeValue = 87 and int64_t decimalValue 37
-     *  2) To convert 83.37, we perform  wholeValue * 10000 + decimalValue * 100
+     * We implement this by splitting the priceString string at the '.' character and combining the two halves
      *
+     * NOTE: Assume the prices have format $$---.xx --> Meaning only TWO decimal places
      */
-    auto parseInt = [](std::string_view inputString) -> int64_t {
-        int64_t value{};
-        // from_chars parses existing characters without allocating memory
-        auto [ptr, ec] = std::from_chars(
-            inputString.data(), inputString.data() + inputString.size(), value
-        );
+    const size_t decimalPos = priceString.find('.');
 
-        // make sure the string conversion didn't fail AND we converted the whole string
-        if (ec != std::errc() || (ptr != inputString.data() + inputString.size())) {
-            throw std::invalid_argument("Invalid price string");
+
+    if (decimalPos == std::string_view::npos || // No decimal place at all
+        priceString.size() - decimalPos - 1 != 2) { // Assume exactly two decimal places in string
+        throw std::invalid_argument(
+            "Expected exactly two decimal places, received '" +
+            std::string(priceString) + "'"
+        );
+        }
+
+    auto parseIntString = [](std::string_view priceString)->int64_t {
+        std::ispanstream ss{priceString};
+        int64_t value;
+        ss >> value;
+        validateStreamExtraction(ss, priceString, "Invalid price value");
+
+        if (value < 0) {
+            throw std::invalid_argument(
+                "Negative Prices not allowed" +
+                std::string(priceString) + "'"
+            );
         }
         return value;
     };
-    size_t decimalPos = priceString.find('.');
-    if (decimalPos == std::string_view::npos) {
-        throw std::invalid_argument("Invalid price string, no decimal point");
-    }
+
+    auto wholeValue = parseIntString(priceString.substr(0, decimalPos));
+    auto decimalValue = parseIntString(priceString.substr(decimalPos + 1));
 
     constexpr int64_t WHOLE_PART_SCALE = 10'000;
     constexpr int64_t DECIMAL_PART_SCALE = 100;
+    constexpr int64_t MAX_PRICE = std::numeric_limits<int64_t>::max();
 
-    int64_t wholeValue = parseInt(priceString.substr(0, decimalPos));
-    int64_t decimalValue = parseInt(priceString.substr(decimalPos + 1));
-    int64_t finalPrice = wholeValue * WHOLE_PART_SCALE + decimalValue * DECIMAL_PART_SCALE;
-    return finalPrice;
+    // Safe to multiply because decimalValue is restricted to two digits (0–99).
+    const int64_t scaledDecimal = decimalValue * DECIMAL_PART_SCALE;
+
+    // Check for overflow before performing the multiplication.
+    // Rearranging the following inequality avoids overflowing during the check:
+    //
+    // We want to check if:
+    // wholeValue * 10'000 + scaledDecimal <= MAX_PRICE
+    //
+    // We can rearrange this as:
+    // wholeValue <= (MAX_PRICE - scaledDecimal) / 10'000
+    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / WHOLE_PART_SCALE;
+
+    if (wholeValue > maxWholeValue) {
+        throw std::invalid_argument(
+            "Price exceeds int64_t range: " + std::string(priceString)
+        );
+    }
+
+    return wholeValue * WHOLE_PART_SCALE + scaledDecimal;
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {
@@ -90,7 +114,7 @@ uint32_t parseQuantityString(std::string_view quantityString) {
     uint32_t quantity;
     ss >> quantity;
 
-    validateParsedField(ss, quantityString, "Invalid bid/trade quantity");
+    validateStreamExtraction(ss, quantityString, "Invalid bid/trade quantity");
 
     return quantity;
 }
