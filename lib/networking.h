@@ -23,23 +23,36 @@ inline size_t getMessageSize(const Message& message) {
 }
 class ByteStreamSimulator : public IByteStream {
 public:
-    ByteStreamSimulator(const std::vector<Message>& messages) {
-        // Encode all of the messages and write them into a fixed size buffer
+    ByteStreamSimulator(
+        const std::vector<Message>& messages,
+        const std::vector<size_t> packetSizes = {}
+    )
+    : packetSizes_(packetSizes)
+    {
+        // Calculate the total number of bytes required to store
+        // all messages, including their frame headers.
         size_t byteStreamSize = 0;
         for (const auto& message : messages) {
             byteStreamSize += sizeof(FrameHeader) + getMessageSize(message);
         }
-        buffer = std::make_unique<std::byte[]>(byteStreamSize);
+        byteStreamSize_ = byteStreamSize;
 
-        std::byte* bufferWriteHead = buffer.get();
+        buffer_ = std::make_unique<std::byte[]>(byteStreamSize);
+
+        std::byte* bufferWriteHead = buffer_.get();
         for (const Message& message : messages) {
             const auto bytesWritten = std::visit([bufferWriteHead](const auto& record) {
                 return messageToByteArray(record, bufferWriteHead);
             }, message);
             bufferWriteHead += bytesWritten;
         }
-        posByteStream = buffer.get();
-        endOfByteStream = buffer.get() + byteStreamSize;
+
+        // Encode all of the messages and write them into a fixed size buffer
+        if (packetSizes.empty()) {
+            generatePacketSizes();
+        }
+        validatePacketSizes();
+        packetSizesIter_ = packetSizes_.begin();
     }
 
     ByteStreamSimulator() = default;
@@ -50,26 +63,86 @@ public:
     ~ByteStreamSimulator() override = default;
 
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
-        if (posByteStream >= endOfByteStream) {
+        if (currentPosition_ >= byteStreamSize_) {
             return std::nullopt;
         }
-        // If there's bytes remaining, copy some random number
-        // of bytes into the byte stream (to simulate a TCP stream)
-        const uint16_t remainingBytes = endOfByteStream - posByteStream;
-        std::uniform_int_distribution<uint16_t> distribution(1, std::min(maxLength, remainingBytes));
-        const uint16_t numBytesToCopy = distribution(engine);
 
-        std::memcpy(bytePtr, posByteStream, numBytesToCopy);
-        posByteStream += numBytesToCopy;
+        if (maxLength == 0) {
+            return 0;
+        }
+
+        size_t& currentPacketSize = *packetSizesIter_; // number of bytes we've "recieved" up until now
+        const size_t remainingBytes = byteStreamSize_ - currentPosition_; //number of bytes left to be read out (across all messages)
+
+        const uint16_t numBytesToCopy = static_cast<uint16_t>(
+            std::min<size_t>({
+                remainingBytes,
+                maxLength, // maximum number of bytes the user is willing to read out
+                currentPacketSize
+            })
+        );
+
+        // We may request fewer bytes than the current
+        // packet contains. Preserve the remainder for the next read.
+        currentPacketSize -= static_cast<size_t>(numBytesToCopy);
+
+        // Advance only after consuming the ENTIRE current packet.
+        if (currentPacketSize == 0) {
+            ++packetSizesIter_;
+        }
+
+        std::memcpy(
+            bytePtr,
+            buffer_.get() + currentPosition_,
+            numBytesToCopy
+        );
+
+        currentPosition_ += numBytesToCopy;
+        // Safe because numBytesToCopy cannot exceed maxLength.
         return numBytesToCopy;
     }
 
 private:
-    std::unique_ptr<std::byte[]> buffer;
-    std::byte* posByteStream;
-    std::byte* endOfByteStream;
+    std::unique_ptr<std::byte[]> buffer_;
+    size_t byteStreamSize_{};
+    size_t currentPosition_{};
 
-    std::mt19937 engine{RANDOM_SEED};
+    std::vector<size_t> packetSizes_;
+    std::vector<size_t>::iterator packetSizesIter_;
+
+    void validatePacketSizes() const {
+        const size_t totalPacketSize = std::accumulate(
+            packetSizes_.begin(),
+            packetSizes_.end(),
+            size_t{0}
+        );
+
+        if (totalPacketSize != byteStreamSize_) {
+            throw std::invalid_argument(
+                "Packet sizes must equal the total byte stream length"
+            );
+        }
+    }
+
+    void generatePacketSizes() {
+        std::mt19937 engine{RANDOM_SEED};
+
+        size_t remainingBytes = byteStreamSize_;
+
+        while (remainingBytes > 0) {
+            // Generate a random packet size between 1 and remainingBytes,
+            // inclusive of both endpoints.
+            std::uniform_int_distribution<size_t> distribution(
+                1, remainingBytes
+            );
+
+            const size_t packetSize = distribution(engine);
+
+            packetSizes_.push_back(packetSize);
+            remainingBytes -= packetSize;
+        }
+    }
+
 };
 
 // Processes incoming stream of data in real time and

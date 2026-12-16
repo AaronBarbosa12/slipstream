@@ -21,7 +21,7 @@ TEST(NetworkTest, TestByteStreamSimulator) {
     records.emplace_back(HeartbeatExamples::sampleHeartbeat);
     records.emplace_back(SessionControlExamples::sampleSessionControl);
 
-    ByteStreamSimulator byteStreamSimulator(records);
+    ByteStreamSimulator byteStreamSimulator(records, {}); // randomly generate some package sizes
     ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
 
     std::vector<Message> received;
@@ -29,6 +29,68 @@ TEST(NetworkTest, TestByteStreamSimulator) {
         received.push_back(msg);
     });
     EXPECT_EQ(received, records);
+}
+namespace {
+    void expectReconstructedMessages(
+        const std::vector<Message>& messages,
+        const std::vector<size_t>& packetSizes
+    ) {
+        ByteStreamSimulator simulator(messages, packetSizes);
+        ByteStreamHandler handler(&simulator);
+
+        std::vector<Message> received;
+
+        handler.start([&received](const Message& msg) {
+            received.push_back(msg);
+        });
+
+        // Verify that every message was reconstructed correctly,
+        // in the original order, without duplicates or omissions.
+        EXPECT_EQ(received, messages);
+    }
+}
+
+TEST(NetworkTest, FragmentedHeader) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    // Read 1: First two bytes of the four-byte header.
+    // Read 2: Remaining two header bytes and entire body.
+    expectReconstructedMessages({quote}, {2, 46});
+}
+
+TEST(NetworkTest, FragmentedBody) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    // Read 1: Entire header and first 10 bytes of the body.
+    // Read 2: Next 20 bytes of the body.
+    // Read 3: Remaining 14 bytes of the body.
+    expectReconstructedMessages({quote}, {14, 20, 14});
+}
+
+TEST(NetworkTest, MultipleMessagesSingleRead) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+    const Trade trade = parseTradeString(TradeExamples::sampleTradeRow);
+    const Heartbeat heartbeat = HeartbeatExamples::sampleHeartbeat;
+
+    // Deliver all three complete frames in a single read.
+    constexpr size_t totalBytes =
+        3 * sizeof(FrameHeader) +
+        sizeof(Quote) +
+        sizeof(Trade) +
+        sizeof(Heartbeat);
+
+    expectReconstructedMessages({quote, trade, heartbeat}, {totalBytes});
+}
+
+TEST(NetworkTest, OneByteAtATime) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
+
+    // Create a vector containing 48 elements, each with value 1.
+    const std::vector<size_t> packetSizes(frameSize, 1);
+
+    expectReconstructedMessages({quote}, packetSizes);
 }
 
 TEST(NetworkTest, TestMessageTimingOffline) {
