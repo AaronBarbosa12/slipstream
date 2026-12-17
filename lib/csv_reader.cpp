@@ -13,6 +13,9 @@
 
 constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
+// CSV only provides a time of day.
+// Assume all events occurred starting on Jan 1st 2026
+const std::chrono::sys_days TRADE_STARTING_DATE = {std::chrono::year{2026} / std::chrono::January / 1};
 
 CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString) {
     firstCommaPosition = -1;
@@ -36,12 +39,16 @@ void validateStreamExtraction(std::istream& stream, std::string_view field, cons
 }
 
 uint64_t parseTimeStampString(std::string_view timeStampString) {
-    // TODO: convert to time since unix epoch, otherwise there might be wrap around issues
     std::ispanstream ss{timeStampString};
-    std::chrono::nanoseconds ts;
-    ss >> std::chrono::parse("%H:%M:%S", ts);
+    std::chrono::nanoseconds timeOfDay;
+    ss >> std::chrono::parse("%H:%M:%S", timeOfDay);
     validateStreamExtraction(ss, timeStampString, "Invalid time stamp");
-    return static_cast<uint64_t>(ts.count());
+
+    const auto timestamp = TRADE_STARTING_DATE + timeOfDay;
+    // Return the number of nanoseconds since the Unix epoch.
+    return static_cast<uint64_t>(
+        timestamp.time_since_epoch().count()
+    );
 }
 
 int64_t parsePriceString(std::string_view priceString) {

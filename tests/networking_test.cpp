@@ -96,39 +96,54 @@ TEST(NetworkTest, OneByteAtATime) {
 TEST(NetworkTest, TestMessageTimingOffline) {
     // Make sure market data quotes are emitted at the right time
     using namespace std::chrono_literals;
-    using time_point = std::chrono::time_point<std::chrono::steady_clock>;
+    using Clock = std::chrono::steady_clock;
+    constexpr int numEntriesToRead = 5;
 
-    std::vector<std::pair<uint64_t, time_point>> records;
-    MarketDataClient marketDataClient{
-        [&records](std::span<const std::byte> byteView)->void {
-            //simply decode the quote. later on we'll check if the
-            Quote quote = byteArrayToMessage<Quote>(byteView.data());
-            records.emplace_back(quote.ts_ns, std::chrono::steady_clock::now());
-        }
-    };
-
-    OrderEntryClient orderEntryClient{
-        [&records](std::span<const std::byte> byteView)->void {
-            //simply decode the trade. later on we'll check if the
-            Trade quote = byteArrayToMessage<Trade>(byteView.data());
-            records.emplace_back(quote.ts_ns, std::chrono::steady_clock::now());
-        }
-    };
+    // Read the first `numEntriesToRead` entries and extract their timestamps.
     CsvReader csvReader{};
+    std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
+    for (auto& timestamp : expectedFlightTimes) {
+        const auto record = csvReader.readNextRecord();
+        ASSERT_TRUE(record.has_value());
 
-    TradeQuoteEmitter tradeQuoteEmitter{&csvReader, &marketDataClient, &orderEntryClient};
-    std::jthread emitterThread([&tradeQuoteEmitter](std::stop_token token) {
-        tradeQuoteEmitter.run(token);
+        timestamp = std::visit([](const auto& message) {
+            return std::chrono::nanoseconds{message.ts_ns};
+        }, *record);
+    }
+
+    // Calculate the expected elapsed time relative to the first message.
+    std::ranges::transform(expectedFlightTimes, expectedFlightTimes.begin(),
+        [first = expectedFlightTimes.front()](const auto& timestamp) {
+            return timestamp - first;
     });
-    std::this_thread::sleep_for(5s);
-    emitterThread.request_stop();
-    emitterThread.join();
 
-    for (auto& [messageTimestamp, actualDepartureTime] : records) {
-        std::chrono::nanoseconds expectedFlightTime = std::chrono::nanoseconds(messageTimestamp) - tradeQuoteEmitter.firstMessageTime.value();
-        std::chrono::nanoseconds actualFlightTime = actualDepartureTime - tradeQuoteEmitter.startTime;
-        // Timestamps are only accurate up to a millisecond
-        // Therefore the actual flight time should be within one millisecond of the expected flight time
-        ASSERT_NEAR(expectedFlightTime.count(), actualFlightTime.count(), 1e6);
+    std::vector<Clock::time_point> arrivalTimes;
+    std::stop_source stopSource;
+
+    auto recordArrival = [&](std::span<const std::byte>) {
+        arrivalTimes.push_back(Clock::now());
+
+        // Stop replay after receiving all expected messages.
+        if (arrivalTimes.size() == expectedFlightTimes.size()) {
+            stopSource.request_stop();
+        }
+    };
+
+    MarketDataClient marketDataClient{recordArrival};
+    OrderEntryClient orderEntryClient{recordArrival};
+    CsvReader csvReaderTwo{};
+
+    TradeQuoteEmitter emitter{
+        &csvReaderTwo, &marketDataClient, &orderEntryClient
+    };
+    emitter.run(stopSource.get_token());
+
+    ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());
+
+    for (size_t i = 0; i < arrivalTimes.size(); ++i) {
+        const auto elapsed = arrivalTimes[i] - arrivalTimes.front();
+
+        EXPECT_LE(std::chrono::abs(elapsed - expectedFlightTimes[i]), 1ms)
+            << "Incorrect timing for message " << i;
     }
 }

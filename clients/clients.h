@@ -57,14 +57,14 @@ private:
     OrderEntryClient* orderEntryClient;
 
 public:
-    std::chrono::time_point<std::chrono::steady_clock> startTime = std::chrono::steady_clock::now();
-    std::optional<std::chrono::nanoseconds> firstMessageTime{std::nullopt};
-
     explicit TradeQuoteEmitter(CsvReader* reader,
         MarketDataClient* marketDataClient,
         OrderEntryClient* orderEntryClient): csvReader(reader), marketDataClient(marketDataClient),orderEntryClient(orderEntryClient) {}
 
     void run(std::stop_token stopToken) {
+        const std::chrono::time_point<std::chrono::steady_clock> startTime = std::chrono::steady_clock::now();
+        std::optional<std::chrono::nanoseconds> timeStampFirstMessage{std::nullopt};
+
         while (!stopToken.stop_requested()) {
             std::optional<Message> csvLine = this->csvReader->readNextRecord();
             if (!csvLine){break;}
@@ -75,11 +75,13 @@ public:
                     return msg.ts_ns;
                 }, messageValue)
             };
-            if (!firstMessageTime) {
-                firstMessageTime = std::optional<std::chrono::nanoseconds>(messageTime);
+            if (!timeStampFirstMessage) {
+                timeStampFirstMessage = std::optional<std::chrono::nanoseconds>(messageTime);
             }
 
-            const auto targetTime = startTime + std::chrono::nanoseconds(messageTime - firstMessageTime.value());
+            const auto targetTime = startTime + std::chrono::nanoseconds(
+                messageTime - timeStampFirstMessage.value()
+            );
             std::this_thread::sleep_until(targetTime);
 
             if (std::holds_alternative<Quote>(messageValue)) {

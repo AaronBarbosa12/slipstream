@@ -10,19 +10,21 @@
 #include "message_examples.h"
 
 TEST(CsvReaderTest, ParseQuoteString) {
-    QuoteExamples::expectSampleQuote(parseQuoteString(QuoteExamples::sampleQuoteRow));
+    EXPECT_EQ(parseQuoteString(QuoteExamples::sampleQuoteRow), QuoteExamples::sampleQuote);
 }
 
 TEST(CsvReaderTest, ParseTradeString) {
     const Trade first = parseTradeString(TradeExamples::sampleTradeRow);
     const Trade second = parseTradeString(TradeExamples::sampleTradeRow);
+
     TradeExamples::expectSampleTrade(first);
     TradeExamples::expectSampleTrade(second);
+
+    // Trade id should increment each time a trade is generated
     EXPECT_EQ(second.getTradeID(), first.getTradeID() + 1);
 }
-
 TEST(CsvReaderTest, TestparseTimeStampString) {
-    EXPECT_EQ(parseTimeStampString("09:30:00.003"), 34'200'003'000'000ULL);
+    EXPECT_EQ(parseTimeStampString("09:30:00.003"), 1'767'259'800'003'000'000ULL);
 
     // Corrupted timestamp strings
     EXPECT_THROW(parseTimeStampString("09:apple30:00.003"), std::invalid_argument);
