@@ -42,6 +42,12 @@ public:
         messageToByteArray(trade, tradeBuffer.data());
         callback(tradeBuffer);
     }
+
+    // TODO: Implement in M2/M3
+    void onMessage(const Message& message);
+    void onNewOrder(const NewOrder& order);
+    void onHeartbeat(const Heartbeat& heartbeat);
+    void onSessionControl(const SessionControl& control);
 };
 
 class TradeQuoteEmitter {
