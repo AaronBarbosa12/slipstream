@@ -84,6 +84,12 @@ public:
             );
             std::this_thread::sleep_until(targetTime);
 
+            // Cancellation may have been requested while sleeping.
+            if (stopToken.stop_requested()) {
+                // Don't send the next message
+                break;
+            }
+
             if (std::holds_alternative<Quote>(messageValue)) {
                 marketDataClient->sendQuote(std::get<Quote>(messageValue));
             }
