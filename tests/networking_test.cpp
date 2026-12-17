@@ -100,19 +100,23 @@ TEST(NetworkTest, TestMessageTimingOffline) {
 
     std::vector<std::pair<uint64_t, time_point>> records;
     MarketDataClient marketDataClient{
-        std::move([&records](const Quote& quote)->void {
+        [&records](std::span<const std::byte> byteView)->void {
+            //simply decode the quote. later on we'll check if the
+            Quote quote = byteArrayToMessage<Quote>(byteView.data());
             records.emplace_back(quote.ts_ns, std::chrono::steady_clock::now());
-        })
+        }
     };
+
     OrderEntryClient orderEntryClient{
-        std::move([&records](const Trade& trade)->void {
-            records.emplace_back(trade.ts_ns, std::chrono::steady_clock::now());
-        })
+        [&records](std::span<const std::byte> byteView)->void {
+            //simply decode the trade. later on we'll check if the
+            Trade quote = byteArrayToMessage<Trade>(byteView.data());
+            records.emplace_back(quote.ts_ns, std::chrono::steady_clock::now());
+        }
     };
     CsvReader csvReader{};
 
     TradeQuoteEmitter tradeQuoteEmitter{&csvReader, &marketDataClient, &orderEntryClient};
-
     std::jthread emitterThread([&tradeQuoteEmitter](std::stop_token token) {
         tradeQuoteEmitter.run(token);
     });

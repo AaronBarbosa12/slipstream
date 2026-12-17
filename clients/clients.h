@@ -1,32 +1,47 @@
 #ifndef SLIPSTREAM_CLIENTS_H
 #define SLIPSTREAM_CLIENTS_H
-#include <deque>
 #include <functional>
-#include <iostream>
 #include <queue>
 #include <thread>
+#include <span>
 
 #include "../lib/csv_reader.h"
 
 
-class MarketDataClient{
+class MarketDataClient {
 private:
-    std::function<void(const Quote&)> callback;
+    static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
+
+    // fixed size buffer to write Quote objects into before they get sent over the connection
+    std::array<std::byte, frameSize> quoteBuffer{};
+    std::function<void(std::span<const std::byte>)> callback;
+
 public:
-    MarketDataClient(std::function<void(const Quote&)> callback): callback(callback) {};
-    void sendQuote(const Quote& quote) const {
-        callback(quote);
-    };
+    explicit MarketDataClient(std::function<void(std::span<const std::byte>)> callback)
+        : callback(std::move(callback)){}
+
+    void sendQuote(const Quote& quote) {
+        messageToByteArray(quote, quoteBuffer.data());
+        callback(quoteBuffer);
+    }
 };
 
-class OrderEntryClient{
+class OrderEntryClient {
 private:
-    std::function<void(const Trade&)> callback;
+    static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Trade);
+
+    // Fixed-size buffer for encoding outgoing trade frames.
+    std::array<std::byte, frameSize> tradeBuffer{};
+    std::function<void(std::span<const std::byte>)> callback;
+
 public:
-    OrderEntryClient(std::function<void(const Trade&)> callback): callback(callback) {};
-    void sendTrade(const Trade& trade) const {
-        callback(trade);
-    };
+    explicit OrderEntryClient(std::function<void(std::span<const std::byte>)> callback)
+        : callback(std::move(callback)) {}
+
+    void sendTrade(const Trade& trade) {
+        messageToByteArray(trade, tradeBuffer.data());
+        callback(tradeBuffer);
+    }
 };
 
 class TradeQuoteEmitter {
@@ -39,7 +54,7 @@ public:
     std::chrono::time_point<std::chrono::steady_clock> startTime = std::chrono::steady_clock::now();
     std::optional<std::chrono::nanoseconds> firstMessageTime{std::nullopt};
 
-    TradeQuoteEmitter(CsvReader* reader,
+    explicit TradeQuoteEmitter(CsvReader* reader,
         MarketDataClient* marketDataClient,
         OrderEntryClient* orderEntryClient): csvReader(reader), marketDataClient(marketDataClient),orderEntryClient(orderEntryClient) {}
 

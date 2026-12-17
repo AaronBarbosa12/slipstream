@@ -137,7 +137,7 @@ size_t messageToByteArray(const T& message, std::byte* destination) {
 }
 
 template <SendableMessage T>
-T byteArrayToMessage(std::byte* bytesPtr) {
+T byteArrayToMessage(const std::byte* bytesPtr) {
     if constexpr(std::endian::native != std::endian::little) {
         throw std::logic_error("Not implemented: Decoding only supported on little-endian devices");
     }
