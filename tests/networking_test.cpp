@@ -106,10 +106,12 @@ TEST(NetworkTest, IncompleteFrameAtEOF) {
     bool messageReceived = false;
 
     EXPECT_THROW(
-        handler.start([&messageReceived](const Message&) {return;}),
+        handler.start([&messageReceived](const Message&) {
+            messageReceived = true;
+        }),
         std::runtime_error
     );
-
+    EXPECT_FALSE(messageReceived);
 }
 
 TEST(NetworkTest, TestMessageTimingOffline) {
@@ -162,6 +164,7 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     for (size_t i = 0; i < arrivalTimes.size(); ++i) {
         const auto elapsed = arrivalTimes[i] - arrivalTimes.front();
 
+        // Provided times in .csv are only accurate up to 1ms - which we use as our tolerance
         EXPECT_LE(std::chrono::abs(elapsed - expectedFlightTimes[i]), 1ms)
             << "Incorrect timing for message " << i;
     }
