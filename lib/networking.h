@@ -26,10 +26,10 @@ class ByteStreamSimulator : public IByteStream {
 public:
     ByteStreamSimulator(
         const std::vector<Message>& messages,
-        const std::vector<size_t> packetSizes = {}
+        const std::vector<size_t> packetSizes = {},
+        const bool shouldValidatePacketSizes = true // for debugging purposes only (testing incomplete headers)
     )
-    : packetSizes_(packetSizes)
-    {
+    : packetSizes_(packetSizes) {
         // Calculate the total number of bytes required to store
         // all messages, including their frame headers.
         size_t byteStreamSize = 0;
@@ -52,7 +52,12 @@ public:
         if (packetSizes.empty()) {
             generatePacketSizes();
         }
-        validatePacketSizes();
+        if (shouldValidatePacketSizes) {
+            validatePacketSizes();
+        }
+        else {
+            std::clog << "[WARNING] ByteStreamSimulator: Packet size validation is disabled.\n";
+        }
         packetSizesIter_ = packetSizes_.begin();
     }
 
@@ -64,7 +69,7 @@ public:
     ~ByteStreamSimulator() override = default;
 
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
-        if (currentPosition_ >= byteStreamSize_) {
+        if (currentPosition_ >= byteStreamSize_ || packetSizesIter_ == packetSizes_.end()) {
             return std::nullopt;
         }
 

@@ -93,6 +93,25 @@ TEST(NetworkTest, OneByteAtATime) {
     expectReconstructedMessages({quote}, packetSizes);
 }
 
+TEST(NetworkTest, IncompleteFrameAtEOF) {
+    // Deliver only the header of a Quote to simulate a disconnection
+    ByteStreamSimulator simulator(
+        {QuoteExamples::sampleQuote},
+        {sizeof(FrameHeader)},
+        false // Disable packet size validation
+    );
+
+    ByteStreamHandler handler(&simulator);
+
+    bool messageReceived = false;
+
+    EXPECT_THROW(
+        handler.start([&messageReceived](const Message&) {return;}),
+        std::runtime_error
+    );
+
+}
+
 TEST(NetworkTest, TestMessageTimingOffline) {
     // Make sure market data quotes are emitted at the right time
     using namespace std::chrono_literals;
