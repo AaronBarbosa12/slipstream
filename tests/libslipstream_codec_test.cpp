@@ -9,7 +9,6 @@ TEST(SlipstreamCodecTest, TestQuoteEncodingDecoding) {
     const auto byteArray = messageToByteArray<Quote>(quote);
     const Quote decodedQuote = byteArrayToMessage<Quote>(byteArray.get());
     EXPECT_EQ(decodedQuote, QuoteExamples::sampleQuote);
-
 }
 
 TEST(SlipstreamCodecTest, TestTradeEncodingDecoding) {

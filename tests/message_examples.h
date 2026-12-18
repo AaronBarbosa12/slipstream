@@ -1,74 +1,64 @@
 #pragma once
 
-#include <string_view>
 #include <gtest/gtest.h>
+#include <string_view>
 
 #include "../lib/libslipstream_codec.h"
 
 namespace QuoteExamples {
-    inline constexpr std::string_view sampleQuoteRow =
-        "09:30:00.003,Q,SYNTH3,87.37,55,87.49,50,,,";
+inline constexpr std::string_view sampleQuoteRow = "09:30:00.003,Q,SYNTH3,87.37,55,87.49,50,,,";
 
-    inline const Quote sampleQuote{
-        "SYNTH3",
-        1'767'259'800'003'000'000ULL,
-        55u,
-        873'700,
-        50u,
-        874'900
-    };
-}
+inline const Quote sampleQuote{"SYNTH3", 1'767'259'800'003'000'000ULL, 55u, 873'700, 50u, 874'900};
+} // namespace QuoteExamples
 
 namespace TradeExamples {
-    inline constexpr std::string_view sampleTradeRow =
-        "09:30:00.190,T,SYNTH2,,,,,248.53,65,B";
+inline constexpr std::string_view sampleTradeRow = "09:30:00.190,T,SYNTH2,,,,,248.53,65,B";
 
-    // Compare individual fields because the trade ID is generated
-    // automatically and is not part of the original CSV record
-    // trade id incrementing is tested separately in `ParseTradeString`
-    inline void expectSampleTrade(const Trade& trade) {
-        EXPECT_EQ(trade.ts_ns, 1'767'259'800'190'000'000ULL);
-        EXPECT_EQ(std::string_view(trade.symbol, sizeof(trade.symbol)),
-                  std::string_view("SYNTH2\0\0\0\0\0\0", 12));
-        EXPECT_EQ(trade.px, 2'485'300);
-        EXPECT_EQ(trade.qty, 65u);
-        EXPECT_EQ(trade.aggressor, 'B');
-    }
+// Compare individual fields because the trade ID is generated
+// automatically and is not part of the original CSV record
+// trade id incrementing is tested separately in `ParseTradeString`
+inline void expectSampleTrade(const Trade& trade) {
+    EXPECT_EQ(trade.ts_ns, 1'767'259'800'190'000'000ULL);
+    EXPECT_EQ(std::string_view(trade.symbol, sizeof(trade.symbol)),
+              std::string_view("SYNTH2\0\0\0\0\0\0", 12));
+    EXPECT_EQ(trade.px, 2'485'300);
+    EXPECT_EQ(trade.qty, 65u);
+    EXPECT_EQ(trade.aggressor, 'B');
 }
+} // namespace TradeExamples
 
 namespace HeartbeatExamples {
-    inline constexpr Heartbeat sampleHeartbeat{.ts_ns = 34'201'000'000'000ULL};
+inline constexpr Heartbeat sampleHeartbeat{.ts_ns = 34'201'000'000'000ULL};
 
-    inline void expectSampleHeartbeat(const Heartbeat& heartbeat) {
-        EXPECT_EQ(heartbeat, sampleHeartbeat);
-    }
+inline void expectSampleHeartbeat(const Heartbeat& heartbeat) {
+    EXPECT_EQ(heartbeat, sampleHeartbeat);
 }
+} // namespace HeartbeatExamples
 
 namespace SessionControlExamples {
-    inline constexpr SessionControl sampleSessionControl{
-        .ts_ns = 34'202'000'000'000ULL,
-        .state = 1 // HALT
-    };
+inline constexpr SessionControl sampleSessionControl{
+    .ts_ns = 34'202'000'000'000ULL,
+    .state = 1 // HALT
+};
 
-    inline void expectSampleSessionControl(const SessionControl& control) {
-        EXPECT_EQ(control, sampleSessionControl);
-    }
+inline void expectSampleSessionControl(const SessionControl& control) {
+    EXPECT_EQ(control, sampleSessionControl);
 }
+} // namespace SessionControlExamples
 
 namespace NewOrderExamples {
-    inline constexpr NewOrder sampleNewOrder{
-        .client_order_id = 42,
-        .symbol = "SYNTH2",
-        .status = 'A',
-        .ts_ns = 34'200'191'000'000ULL,
-        .trade_id = 7,
-        .side = 'B',
-        .qty = 65,
-        .limit_px = 2'485'300 // 248.53 scaled by 10,000
-    };
+inline constexpr NewOrder sampleNewOrder{
+    .client_order_id = 42,
+    .symbol = "SYNTH2",
+    .status = 'A',
+    .ts_ns = 34'200'191'000'000ULL,
+    .trade_id = 7,
+    .side = 'B',
+    .qty = 65,
+    .limit_px = 2'485'300 // 248.53 scaled by 10,000
+};
 
-    inline void expectSampleNewOrder(const NewOrder& order) {
-        EXPECT_EQ(order, sampleNewOrder);
-    }
+inline void expectSampleNewOrder(const NewOrder& order) {
+    EXPECT_EQ(order, sampleNewOrder);
 }
-
+} // namespace NewOrderExamples

@@ -2,23 +2,22 @@
 #define SLIPSTREAM_CLIENTS_H
 #include <functional>
 #include <queue>
-#include <thread>
 #include <span>
+#include <thread>
 
 #include "../lib/csv_reader.h"
 
-
 class MarketDataClient {
-private:
+  private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
 
     // fixed size buffer to write Quote objects into before they get sent over the connection
     std::array<std::byte, frameSize> quoteBuffer{};
     std::function<void(std::span<const std::byte>)> callback;
 
-public:
+  public:
     explicit MarketDataClient(std::function<void(std::span<const std::byte>)> callback)
-        : callback(std::move(callback)){}
+        : callback(std::move(callback)) {}
 
     void sendQuote(const Quote& quote) {
         messageToByteArray(quote, quoteBuffer.data());
@@ -27,14 +26,14 @@ public:
 };
 
 class OrderEntryClient {
-private:
+  private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Trade);
 
     // Fixed-size buffer for encoding outgoing trade frames.
     std::array<std::byte, frameSize> tradeBuffer{};
     std::function<void(std::span<const std::byte>)> callback;
 
-public:
+  public:
     explicit OrderEntryClient(std::function<void(std::span<const std::byte>)> callback)
         : callback(std::move(callback)) {}
 
@@ -51,38 +50,38 @@ public:
 };
 
 class TradeQuoteEmitter {
-private:
+  private:
     CsvReader* csvReader;
     MarketDataClient* marketDataClient;
     OrderEntryClient* orderEntryClient;
 
-public:
-    explicit TradeQuoteEmitter(CsvReader* reader,
-        MarketDataClient* marketDataClient,
-        OrderEntryClient* orderEntryClient): csvReader(reader), marketDataClient(marketDataClient),orderEntryClient(orderEntryClient) {}
+  public:
+    explicit TradeQuoteEmitter(CsvReader* reader, MarketDataClient* marketDataClient,
+                               OrderEntryClient* orderEntryClient)
+        : csvReader(reader), marketDataClient(marketDataClient),
+          orderEntryClient(orderEntryClient) {}
 
     void run(std::stop_token stopToken) {
         using namespace std::chrono_literals;
-        const std::chrono::time_point<std::chrono::steady_clock> startTime = std::chrono::steady_clock::now();
+        const std::chrono::time_point<std::chrono::steady_clock> startTime =
+            std::chrono::steady_clock::now();
         std::optional<std::chrono::nanoseconds> timeStampFirstMessage{std::nullopt};
 
         while (!stopToken.stop_requested()) {
             std::optional<Message> csvLine = this->csvReader->readNextRecord();
-            if (!csvLine){break;}
+            if (!csvLine) {
+                break;
+            }
 
             Message messageValue = csvLine.value();
             std::chrono::nanoseconds messageTime = std::chrono::nanoseconds{
-                std::visit([](const auto& msg) -> uint64_t {
-                    return msg.ts_ns;
-                }, messageValue)
-            };
+                std::visit([](const auto& msg) -> uint64_t { return msg.ts_ns; }, messageValue)};
             if (!timeStampFirstMessage) {
                 timeStampFirstMessage = std::optional<std::chrono::nanoseconds>(messageTime);
             }
 
-            const auto expectedMessageDelay =  std::chrono::nanoseconds(
-                messageTime - timeStampFirstMessage.value()
-            );
+            const auto expectedMessageDelay =
+                std::chrono::nanoseconds(messageTime - timeStampFirstMessage.value());
             const auto targetTime = startTime + expectedMessageDelay;
             std::this_thread::sleep_until(targetTime);
 
@@ -102,14 +101,12 @@ public:
 
             if (std::holds_alternative<Quote>(messageValue)) {
                 marketDataClient->sendQuote(std::get<Quote>(messageValue));
-            }
-            else if (std::holds_alternative<Trade>(messageValue)) {
+            } else if (std::holds_alternative<Trade>(messageValue)) {
                 orderEntryClient->sendTrade(std::get<Trade>(messageValue));
-            }
-            else {
+            } else {
                 throw std::logic_error("Unknown message type");
             }
         }
     }
 };
-#endif //SLIPSTREAM_CLIENTS_H
+#endif // SLIPSTREAM_CLIENTS_H

@@ -8,17 +8,17 @@
 #include <variant>
 
 class CsvReader {
-public:
+  public:
     CsvReader();
     std::optional<Message> readNextRecord();
 
-private:
+  private:
     std::ifstream fileStream_;
 };
 
 // Reads one CSV row from left to right, treating each comma as a separator.
 class CsvFieldCursor {
-public:
+  public:
     CsvFieldCursor(std::string_view CSVString);
 
     // Returns a view of the next field and advances past it. Each field is a
@@ -29,7 +29,7 @@ public:
     // Note: Adjacent commas and a trailing comma produce empty field
     std::string_view next();
 
-private:
+  private:
     std::string_view csvString; // Provided by the caller
     int firstCommaPosition;     // Comma before the next field, initially -1.
     int secondCommaPosition;    // Comma separating the current field from the next one

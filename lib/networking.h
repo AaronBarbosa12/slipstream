@@ -7,29 +7,29 @@
 
 #include "libslipstream_codec.h"
 
+#include <gtest/gtest-message.h>
 #include <random>
 #include <variant>
-#include <gtest/gtest-message.h>
 
 constexpr int RANDOM_SEED = std::mt19937::default_seed;
 
 class IByteStream {
-public:
+  public:
     virtual ~IByteStream() = default;
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, uint16_t maxLength) = 0;
 };
 
 inline size_t getMessageSize(const Message& message) {
-    return std::visit([](const auto& msg) {return sizeof(msg);}, message);
+    return std::visit([](const auto& msg) { return sizeof(msg); }, message);
 }
 class ByteStreamSimulator : public IByteStream {
-public:
-    ByteStreamSimulator(
-        const std::vector<Message>& messages,
-        const std::vector<size_t> packetSizes = {},
-        const bool shouldValidatePacketSizes = true // for debugging purposes only (testing incomplete headers)
-    )
-    : packetSizes_(packetSizes) {
+  public:
+    ByteStreamSimulator(const std::vector<Message>& messages,
+                        const std::vector<size_t> packetSizes = {},
+                        const bool shouldValidatePacketSizes =
+                            true // for debugging purposes only (testing incomplete headers)
+                        )
+        : packetSizes_(packetSizes) {
         // Calculate the total number of bytes required to store
         // all messages, including their frame headers.
         size_t byteStreamSize = 0;
@@ -42,9 +42,11 @@ public:
 
         std::byte* bufferWriteHead = buffer_.get();
         for (const Message& message : messages) {
-            const auto bytesWritten = std::visit([bufferWriteHead](const auto& record) {
-                return messageToByteArray(record, bufferWriteHead);
-            }, message);
+            const auto bytesWritten = std::visit(
+                [bufferWriteHead](const auto& record) {
+                    return messageToByteArray(record, bufferWriteHead);
+                },
+                message);
             bufferWriteHead += bytesWritten;
         }
 
@@ -54,8 +56,7 @@ public:
         }
         if (shouldValidatePacketSizes) {
             validatePacketSizes();
-        }
-        else {
+        } else {
             std::clog << "[WARNING] ByteStreamSimulator: Packet size validation is disabled.\n";
         }
         packetSizesIter_ = packetSizes_.begin();
@@ -77,16 +78,16 @@ public:
             return 0;
         }
 
-        size_t& currentPacketSize = *packetSizesIter_; // number of bytes we've "recieved" up until now
-        const size_t remainingBytes = byteStreamSize_ - currentPosition_; //number of bytes left to be read out (across all messages)
+        size_t& currentPacketSize =
+            *packetSizesIter_; // number of bytes we've "recieved" up until now
+        const size_t remainingBytes =
+            byteStreamSize_ -
+            currentPosition_; // number of bytes left to be read out (across all messages)
 
         const uint16_t numBytesToCopy = static_cast<uint16_t>(
-            std::min<size_t>({
-                remainingBytes,
-                maxLength, // maximum number of bytes the user is willing to read out
-                currentPacketSize
-            })
-        );
+            std::min<size_t>({remainingBytes,
+                              maxLength, // maximum number of bytes the user is willing to read out
+                              currentPacketSize}));
 
         // We may request fewer bytes than the current
         // packet contains. Preserve the remainder for the next read.
@@ -97,18 +98,14 @@ public:
             ++packetSizesIter_;
         }
 
-        std::memcpy(
-            bytePtr,
-            buffer_.get() + currentPosition_,
-            numBytesToCopy
-        );
+        std::memcpy(bytePtr, buffer_.get() + currentPosition_, numBytesToCopy);
 
         currentPosition_ += numBytesToCopy;
         // Safe because numBytesToCopy cannot exceed maxLength.
         return numBytesToCopy;
     }
 
-private:
+  private:
     std::unique_ptr<std::byte[]> buffer_;
     size_t byteStreamSize_{};
     size_t currentPosition_{};
@@ -122,16 +119,11 @@ private:
             throw std::invalid_argument("Packet sizes must be positive");
         }
 
-        const size_t totalPacketSize = std::accumulate(
-            packetSizes_.begin(),
-            packetSizes_.end(),
-            size_t{0}
-        );
+        const size_t totalPacketSize =
+            std::accumulate(packetSizes_.begin(), packetSizes_.end(), size_t{0});
 
         if (totalPacketSize != byteStreamSize_) {
-            throw std::invalid_argument(
-                "Packet sizes must equal the total byte stream length"
-            );
+            throw std::invalid_argument("Packet sizes must equal the total byte stream length");
         }
     }
 
@@ -143,9 +135,7 @@ private:
         while (remainingBytes > 0) {
             // Generate a random packet size between 1 and remainingBytes,
             // inclusive of both endpoints.
-            std::uniform_int_distribution<size_t> distribution(
-                1, remainingBytes
-            );
+            std::uniform_int_distribution<size_t> distribution(1, remainingBytes);
 
             const size_t packetSize = distribution(engine);
 
@@ -153,42 +143,44 @@ private:
             remainingBytes -= packetSize;
         }
     }
-
 };
 
 // Processes incoming stream of data in real time and
 // converts it to corresponding object
-struct IFeedTransport{
+struct IFeedTransport {
     virtual ~IFeedTransport() = default;
-    virtual void start(std::function<void(const Message&)> onMessage) = 0; // callback format std::function<ReturnType(ParameterTypes...)>
+    virtual void
+    start(std::function<void(const Message&)>
+              onMessage) = 0; // callback format std::function<ReturnType(ParameterTypes...)>
     // virtual void stop() = 0;
 };
 
-class ByteStreamHandler: public IFeedTransport {
-private:
+class ByteStreamHandler : public IFeedTransport {
+  private:
     IByteStream* _byteStreamProvider;
 
-    static Message decodeMessage(std::byte* bytesPtr, uint8_t messageType){
+    static Message decodeMessage(std::byte* bytesPtr, uint8_t messageType) {
         Message decodedMessage;
         switch (static_cast<FrameType>(messageType)) {
-            case FrameType::Quote:
-                return byteArrayToMessage<Quote>(bytesPtr);
-            case FrameType::Trade:
-                return byteArrayToMessage<Trade>(bytesPtr);
-            case FrameType::Heartbeat:
-                return byteArrayToMessage<Heartbeat>(bytesPtr);
-            case FrameType::NewOrder:
-                return byteArrayToMessage<NewOrder>(bytesPtr);
-            case FrameType::SessionControl:
-                return byteArrayToMessage<SessionControl>(bytesPtr);
-            default:
-                throw std::invalid_argument("Unsupported frame type");
+        case FrameType::Quote:
+            return byteArrayToMessage<Quote>(bytesPtr);
+        case FrameType::Trade:
+            return byteArrayToMessage<Trade>(bytesPtr);
+        case FrameType::Heartbeat:
+            return byteArrayToMessage<Heartbeat>(bytesPtr);
+        case FrameType::NewOrder:
+            return byteArrayToMessage<NewOrder>(bytesPtr);
+        case FrameType::SessionControl:
+            return byteArrayToMessage<SessionControl>(bytesPtr);
+        default:
+            throw std::invalid_argument("Unsupported frame type");
         }
     }
-public:
-    ByteStreamHandler(IByteStream* byteStreamProvider): _byteStreamProvider(byteStreamProvider){}
 
-    void start(std::function<void(const Message&)> onMessage) override{
+  public:
+    ByteStreamHandler(IByteStream* byteStreamProvider) : _byteStreamProvider(byteStreamProvider) {}
+
+    void start(std::function<void(const Message&)> onMessage) override {
         // Allocate buffer to store incoming bytes
         // As per the FrameHeader definition - the body length can be
         // any number that fits in a uint16_t
@@ -200,43 +192,42 @@ public:
         FrameHeader header;
 
         while (true) {
-            constexpr uint16_t headerSize= sizeof(header);
+            constexpr uint16_t headerSize = sizeof(header);
 
             uint16_t numBytesToRead{};
             if (totalReceivedBytes < headerSize) {
-                // ^ if true, we don't know the true messageSize yet (haven't received the full header yet),
-                // so instead just grab as many bytes as we can.
+                // ^ if true, we don't know the true messageSize yet (haven't received the full
+                // header yet), so instead just grab as many bytes as we can.
                 numBytesToRead = bufferAllocationSize - totalReceivedBytes;
-            }
-            else if (messageSize < (totalReceivedBytes - headerSize)) {
+            } else if (messageSize < (totalReceivedBytes - headerSize)) {
                 // no need to read more until we're done parsing the current message(s)
                 numBytesToRead = 0;
-            }
-            else {
-                numBytesToRead = messageSize - (totalReceivedBytes - headerSize); //read out just enough to get the next message
+            } else {
+                numBytesToRead =
+                    messageSize - (totalReceivedBytes -
+                                   headerSize); // read out just enough to get the next message
             }
 
             if (numBytesToRead > 0) {
-                std::optional<uint16_t> numBytesReceived = _byteStreamProvider->GetData(
-                    bytes.get() + totalReceivedBytes,
-                    numBytesToRead
-                );
+                std::optional<uint16_t> numBytesReceived =
+                    _byteStreamProvider->GetData(bytes.get() + totalReceivedBytes, numBytesToRead);
 
                 if (!numBytesReceived.has_value()) {
                     if (totalReceivedBytes != 0) {
                         throw std::runtime_error("Stream ended with an incomplete frame");
                     }
-                    break; //no more data to read out, we're done
+                    break; // no more data to read out, we're done
                 }
 
                 totalReceivedBytes += numBytesReceived.value();
             }
             /*
              * Step 1: Decode the message header
-             * - totalReceivedBytes >= sizeof(FrameHeader): We've received enough bytes to decode the Header
+             * - totalReceivedBytes >= sizeof(FrameHeader): We've received enough bytes to decode
+             * the Header
              * - messageSize == 0: We haven't decoded the header already
              */
-            if (totalReceivedBytes >= headerSize&& messageSize == 0) {
+            if (totalReceivedBytes >= headerSize && messageSize == 0) {
                 std::memcpy(&header, bytes.get(), headerSize);
                 messageSize = header.body_len;
             }
@@ -251,24 +242,21 @@ public:
                 // Get ready to receive the next message
 
                 // Move the next message to the start of the buffer
-                std::memmove(
-                    bytes.get(), //Destination
-                    bytes.get() + (headerSize + messageSize), // Source
-                    totalReceivedBytes - (messageSize + headerSize)// Amount to move
+                std::memmove(bytes.get(),                                    // Destination
+                             bytes.get() + (headerSize + messageSize),       // Source
+                             totalReceivedBytes - (messageSize + headerSize) // Amount to move
                 );
                 totalReceivedBytes -= (messageSize + headerSize);
-                if (totalReceivedBytes >= headerSize){
+                if (totalReceivedBytes >= headerSize) {
                     std::memcpy(&header, bytes.get(), headerSize);
                     messageSize = header.body_len;
-                }
-                else {
+                } else {
                     messageSize = 0;
                     header = FrameHeader();
                 }
             }
         }
-
     }
 };
 
-#endif //SLIPSTREAM_NETWORKING_H
+#endif // SLIPSTREAM_NETWORKING_H

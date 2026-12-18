@@ -1,11 +1,11 @@
-#include <vector>
 #include <gtest/gtest.h>
+#include <vector>
 
+#include "../clients/clients.h"
 #include "../lib/csv_reader.h"
 #include "../lib/libslipstream_codec.h"
 #include "../lib/networking.h"
 #include "message_examples.h"
-#include "../clients/clients.h"
 
 TEST(NetworkTest, TestByteStreamSimulator) {
     // Read a few entries from the CSV and see if we can accurately read them out
@@ -25,30 +25,24 @@ TEST(NetworkTest, TestByteStreamSimulator) {
     ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
 
     std::vector<Message> received;
-    byteStreamHandler.start([&received](const Message& msg) {
-        received.push_back(msg);
-    });
+    byteStreamHandler.start([&received](const Message& msg) { received.push_back(msg); });
     EXPECT_EQ(received, records);
 }
 namespace {
-    void expectReconstructedMessages(
-        const std::vector<Message>& messages,
-        const std::vector<size_t>& packetSizes
-    ) {
-        ByteStreamSimulator simulator(messages, packetSizes);
-        ByteStreamHandler handler(&simulator);
+void expectReconstructedMessages(const std::vector<Message>& messages,
+                                 const std::vector<size_t>& packetSizes) {
+    ByteStreamSimulator simulator(messages, packetSizes);
+    ByteStreamHandler handler(&simulator);
 
-        std::vector<Message> received;
+    std::vector<Message> received;
 
-        handler.start([&received](const Message& msg) {
-            received.push_back(msg);
-        });
+    handler.start([&received](const Message& msg) { received.push_back(msg); });
 
-        // Verify that every message was reconstructed correctly,
-        // in the original order, without duplicates or omissions.
-        EXPECT_EQ(received, messages);
-    }
+    // Verify that every message was reconstructed correctly,
+    // in the original order, without duplicates or omissions.
+    EXPECT_EQ(received, messages);
 }
+} // namespace
 
 TEST(NetworkTest, FragmentedHeader) {
     const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
@@ -74,10 +68,7 @@ TEST(NetworkTest, MultipleMessagesSingleRead) {
 
     // Deliver all three complete frames in a single read.
     constexpr size_t totalBytes =
-        3 * sizeof(FrameHeader) +
-        sizeof(Quote) +
-        sizeof(Trade) +
-        sizeof(Heartbeat);
+        3 * sizeof(FrameHeader) + sizeof(Quote) + sizeof(Trade) + sizeof(Heartbeat);
 
     expectReconstructedMessages({quote, trade, heartbeat}, {totalBytes});
 }
@@ -95,22 +86,16 @@ TEST(NetworkTest, OneByteAtATime) {
 
 TEST(NetworkTest, IncompleteFrameAtEOF) {
     // Deliver only the header of a Quote to simulate a disconnection
-    ByteStreamSimulator simulator(
-        {QuoteExamples::sampleQuote},
-        {sizeof(FrameHeader)},
-        false // Disable packet size validation
+    ByteStreamSimulator simulator({QuoteExamples::sampleQuote}, {sizeof(FrameHeader)},
+                                  false // Disable packet size validation
     );
 
     ByteStreamHandler handler(&simulator);
 
     bool messageReceived = false;
 
-    EXPECT_THROW(
-        handler.start([&messageReceived](const Message&) {
-            messageReceived = true;
-        }),
-        std::runtime_error
-    );
+    EXPECT_THROW(handler.start([&messageReceived](const Message&) { messageReceived = true; }),
+                 std::runtime_error);
     EXPECT_FALSE(messageReceived);
 }
 
@@ -127,16 +112,14 @@ TEST(NetworkTest, TestMessageTimingOffline) {
         const auto record = csvReader.readNextRecord();
         ASSERT_TRUE(record.has_value());
 
-        timestamp = std::visit([](const auto& message) {
-            return std::chrono::nanoseconds{message.ts_ns};
-        }, *record);
+        timestamp = std::visit(
+            [](const auto& message) { return std::chrono::nanoseconds{message.ts_ns}; }, *record);
     }
 
     // Calculate the expected elapsed time relative to the first message.
-    std::ranges::transform(expectedFlightTimes, expectedFlightTimes.begin(),
-        [first = expectedFlightTimes.front()](const auto& timestamp) {
-            return timestamp - first;
-    });
+    std::ranges::transform(
+        expectedFlightTimes, expectedFlightTimes.begin(),
+        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; });
 
     std::vector<Clock::time_point> arrivalTimes;
     std::stop_source stopSource;
@@ -154,9 +137,7 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     OrderEntryClient orderEntryClient{recordArrival};
     CsvReader csvReaderTwo{};
 
-    TradeQuoteEmitter emitter{
-        &csvReaderTwo, &marketDataClient, &orderEntryClient
-    };
+    TradeQuoteEmitter emitter{&csvReaderTwo, &marketDataClient, &orderEntryClient};
     emitter.run(stopSource.get_token());
 
     ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());
