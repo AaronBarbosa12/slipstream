@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(slipstream_codec
         lib/csv_reader.cpp
+        lib/libslipstream_codec.cpp
 )
 
 enable_testing()
@@ -16,6 +17,7 @@ add_executable(codec_test
         tests/libslipstream_codec_test.cpp
         tests/networking_test.cpp
         lib/csv_reader.cpp
+        lib/libslipstream_codec.cpp
         lib/networking.cpp
         clients/clients.cpp
         clients/clients.h
