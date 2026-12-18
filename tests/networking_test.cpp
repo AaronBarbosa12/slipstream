@@ -1,0 +1,152 @@
+#include <gtest/gtest.h>
+#include <vector>
+
+#include "../clients/clients.h"
+#include "../lib/csv_reader.h"
+#include "../lib/libslipstream_codec.h"
+#include "../lib/networking.h"
+#include "message_examples.h"
+
+TEST(NetworkTest, TestByteStreamSimulator) {
+    // Read a few entries from the CSV and see if we can accurately read them out
+    // with the ByteStreamHandler
+    CsvReader reader;
+    std::vector<Message> records;
+    for (int i = 0; i < 4; ++i) {
+        const auto record = reader.readNextRecord();
+        ASSERT_TRUE(record.has_value()) << "Missing CSV record " << i + 1;
+        records.push_back(*record);
+    }
+    records.emplace_back(NewOrderExamples::sampleNewOrder);
+    records.emplace_back(HeartbeatExamples::sampleHeartbeat);
+    records.emplace_back(SessionControlExamples::sampleSessionControl);
+
+    ByteStreamSimulator byteStreamSimulator(records, {}); // randomly generate some package sizes
+    ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
+
+    std::vector<Message> received;
+    byteStreamHandler.start([&received](const Message& msg) { received.push_back(msg); });
+    EXPECT_EQ(received, records);
+}
+namespace {
+void expectReconstructedMessages(const std::vector<Message>& messages,
+                                 const std::vector<size_t>& packetSizes) {
+    ByteStreamSimulator simulator(messages, packetSizes);
+    ByteStreamHandler handler(&simulator);
+
+    std::vector<Message> received;
+
+    handler.start([&received](const Message& msg) { received.push_back(msg); });
+
+    // Verify that every message was reconstructed correctly,
+    // in the original order, without duplicates or omissions.
+    EXPECT_EQ(received, messages);
+}
+} // namespace
+
+TEST(NetworkTest, FragmentedHeader) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    // Read 1: First two bytes of the four-byte header.
+    // Read 2: Remaining two header bytes and entire body.
+    expectReconstructedMessages({quote}, {2, 46});
+}
+
+TEST(NetworkTest, FragmentedBody) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    // Read 1: Entire header and first 10 bytes of the body.
+    // Read 2: Next 20 bytes of the body.
+    // Read 3: Remaining 14 bytes of the body.
+    expectReconstructedMessages({quote}, {14, 20, 14});
+}
+
+TEST(NetworkTest, MultipleMessagesSingleRead) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+    const Trade trade = parseTradeString(TradeExamples::sampleTradeRow);
+    const Heartbeat heartbeat = HeartbeatExamples::sampleHeartbeat;
+
+    // Deliver all three complete frames in a single read.
+    constexpr size_t totalBytes =
+        3 * sizeof(FrameHeader) + sizeof(Quote) + sizeof(Trade) + sizeof(Heartbeat);
+
+    expectReconstructedMessages({quote, trade, heartbeat}, {totalBytes});
+}
+
+TEST(NetworkTest, OneByteAtATime) {
+    const Quote quote = parseQuoteString(QuoteExamples::sampleQuoteRow);
+
+    constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
+
+    // Create a vector containing 48 elements, each with value 1.
+    const std::vector<size_t> packetSizes(frameSize, 1);
+
+    expectReconstructedMessages({quote}, packetSizes);
+}
+
+TEST(NetworkTest, IncompleteFrameAtEOF) {
+    // Deliver only the header of a Quote to simulate a disconnection
+    ByteStreamSimulator simulator({QuoteExamples::sampleQuote}, {sizeof(FrameHeader)},
+                                  false // Disable packet size validation
+    );
+
+    ByteStreamHandler handler(&simulator);
+
+    bool messageReceived = false;
+
+    EXPECT_THROW(handler.start([&messageReceived](const Message&) { messageReceived = true; }),
+                 std::runtime_error);
+    EXPECT_FALSE(messageReceived);
+}
+
+TEST(NetworkTest, TestMessageTimingOffline) {
+    // Make sure market data quotes are emitted at the right time
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    constexpr int numEntriesToRead = 5;
+
+    // Read the first `numEntriesToRead` entries and extract their timestamps.
+    CsvReader csvReader{};
+    std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
+    for (auto& timestamp : expectedFlightTimes) {
+        const auto record = csvReader.readNextRecord();
+        ASSERT_TRUE(record.has_value());
+
+        timestamp = std::visit(
+            [](const auto& message) { return std::chrono::nanoseconds{message.ts_ns}; }, *record);
+    }
+
+    // Calculate the expected elapsed time relative to the first message.
+    std::ranges::transform(
+        expectedFlightTimes, expectedFlightTimes.begin(),
+        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; });
+
+    std::vector<Clock::time_point> arrivalTimes;
+    std::stop_source stopSource;
+
+    auto recordArrival = [&](std::span<const std::byte>) {
+        arrivalTimes.push_back(Clock::now());
+
+        // Stop replay after receiving all expected messages.
+        if (arrivalTimes.size() == expectedFlightTimes.size()) {
+            stopSource.request_stop();
+        }
+    };
+
+    MarketDataClient marketDataClient{recordArrival};
+    OrderEntryClient orderEntryClient{recordArrival};
+    CsvReader csvReaderTwo{};
+
+    TradeQuoteEmitter emitter{&csvReaderTwo, &marketDataClient, &orderEntryClient};
+    emitter.run(stopSource.get_token());
+
+    ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());
+
+    for (size_t i = 0; i < arrivalTimes.size(); ++i) {
+        const auto elapsed = arrivalTimes[i] - arrivalTimes.front();
+
+        // Provided times in .csv are only accurate up to 1ms - which we use as our tolerance
+        EXPECT_LE(std::chrono::abs(elapsed - expectedFlightTimes[i]), 1ms)
+            << "Incorrect timing for message " << i;
+    }
+}

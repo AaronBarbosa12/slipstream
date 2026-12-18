@@ -1,35 +1,39 @@
 #include "csv_reader.h"
 
-#include <cstring>
-
+#include <cassert>
+#include <chrono>
 #include <cmath>
-#include <limits>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
-#include <chrono>
-#include <spanstream>
+#include <limits>
 #include <optional>
+#include <spanstream>
 #include <stdexcept>
 
 constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
-constexpr uint64_t PRICE_MULTIPLIER = 10000;
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
-constexpr double INT64_UPPER_BOUND = 0x1p63;  // Exactly 2^63, the exclusive upper bound.
-CsvFieldCursor::CsvFieldCursor(std::string_view CSVString): csvString(CSVString) {
+// CSV only provides a time of day.
+// Assume all events occurred starting on Jan 1st 2026
+const std::chrono::sys_days TRADE_STARTING_DATE = {std::chrono::year{2026} / std::chrono::January /
+                                                   1};
+
+CsvFieldCursor::CsvFieldCursor(std::string_view CSVString) : csvString(CSVString) {
     firstCommaPosition = -1;
     secondCommaPosition = static_cast<int>(csvString.find(','));
 }
 
 std::string_view CsvFieldCursor::next() {
     // return characters between the two commas (as a string_view)
-    std::string_view next = csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition -1);
+    std::string_view next =
+        csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition - 1);
     firstCommaPosition = secondCommaPosition;
     secondCommaPosition = static_cast<int>(csvString.find(',', firstCommaPosition + 1));
     return next;
 }
 
-void validateParsedField(std::istream& stream, std::string_view field, const char* errorMessage) {
+void validateStreamExtraction(std::istream& stream, std::string_view field,
+                              const char* errorMessage) {
     // We fail if the stringstreams fail bit is set OR
     // there are unread characters remaining
     if (stream.fail() || stream.peek() != std::char_traits<char>::eof()) {
@@ -39,25 +43,73 @@ void validateParsedField(std::istream& stream, std::string_view field, const cha
 
 uint64_t parseTimeStampString(std::string_view timeStampString) {
     std::ispanstream ss{timeStampString};
-    std::chrono::nanoseconds ts;
-    ss >> std::chrono::parse("%H:%M:%S", ts);
-    validateParsedField(ss, timeStampString, "Invalid time stamp");
-    return static_cast<uint64_t>(ts.count());
+    std::chrono::nanoseconds timeOfDay;
+    ss >> std::chrono::parse("%H:%M:%S", timeOfDay);
+    validateStreamExtraction(ss, timeStampString, "Invalid time stamp");
+
+    const auto timestamp = TRADE_STARTING_DATE + timeOfDay;
+    // Return the number of nanoseconds since the Unix epoch.
+    return static_cast<uint64_t>(timestamp.time_since_epoch().count());
 }
 
 int64_t parsePriceString(std::string_view priceString) {
-    std::ispanstream ss{priceString};
-    double price;
-    ss >> price;
-    validateParsedField(ss, priceString, "Invalid price input");
+    /*
+     * Prices are **fixed-point signed 64-bit integers scaled by 10,000 (so `101.2500` is
+     * transmitted as `1012500`). This is to avoid floating point conversion errors (.3 for example
+     * cannot be represented perfectly with floating point numbers - this will cause us to drop
+     * units)
+     *
+     * We implement this by splitting the priceString string at the '.' character and combining the
+     * two halves
+     *
+     * NOTE: Assume the prices have format $$---.xx --> Meaning only TWO decimal places
+     */
+    const size_t decimalPos = priceString.find('.');
 
-    // Perform a separate validation to make sure the scaled value will fit in an int64_t
-    const double scaledValue = PRICE_MULTIPLIER * price;
-    if (!std::isfinite(scaledValue) || scaledValue < -INT64_UPPER_BOUND || scaledValue >= INT64_UPPER_BOUND) {
+    if (decimalPos == std::string_view::npos ||     // No decimal place at all
+        priceString.size() - decimalPos - 1 != 2) { // Assume exactly two decimal places in string
+        throw std::invalid_argument("Expected exactly two decimal places, received '" +
+                                    std::string(priceString) + "'");
+    }
+
+    auto parseIntString = [](std::string_view priceString) -> int64_t {
+        std::ispanstream ss{priceString};
+        int64_t value;
+        ss >> value;
+        validateStreamExtraction(ss, priceString, "Invalid price value");
+
+        if (value < 0) {
+            throw std::invalid_argument("Negative Prices not allowed" + std::string(priceString) +
+                                        "'");
+        }
+        return value;
+    };
+
+    auto wholeValue = parseIntString(priceString.substr(0, decimalPos));
+    auto decimalValue = parseIntString(priceString.substr(decimalPos + 1));
+
+    constexpr int64_t WHOLE_PART_SCALE = 10'000;
+    constexpr int64_t DECIMAL_PART_SCALE = 100;
+    constexpr int64_t MAX_PRICE = std::numeric_limits<int64_t>::max();
+
+    // Safe to multiply because decimalValue is restricted to two digits (0–99).
+    const int64_t scaledDecimal = decimalValue * DECIMAL_PART_SCALE;
+
+    // Check for overflow before performing the multiplication.
+    // Rearranging the following inequality avoids overflowing during the check:
+    //
+    // We want to check if:
+    // wholeValue * 10'000 + scaledDecimal <= MAX_PRICE
+    //
+    // We can rearrange this as:
+    // wholeValue <= (MAX_PRICE - scaledDecimal) / 10'000
+    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / WHOLE_PART_SCALE;
+
+    if (wholeValue > maxWholeValue) {
         throw std::invalid_argument("Price exceeds int64_t range: " + std::string(priceString));
     }
 
-    return static_cast<int64_t>(scaledValue);
+    return wholeValue * WHOLE_PART_SCALE + scaledDecimal;
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {
@@ -65,7 +117,7 @@ uint32_t parseQuantityString(std::string_view quantityString) {
     uint32_t quantity;
     ss >> quantity;
 
-    validateParsedField(ss, quantityString, "Invalid bid/trade quantity");
+    validateStreamExtraction(ss, quantityString, "Invalid bid/trade quantity");
 
     return quantity;
 }
@@ -134,7 +186,7 @@ Trade parseTradeString(std::string_view tradeString) {
     return Trade{symbol, ts_ns, qty, px, aggressorStringView.front()};
 }
 
-std::variant<Quote, Trade> parseCSVRow(std::string_view line) {
+Message parseCSVRow(std::string_view line) {
     // Is the current line a quote or a trade?
     CsvFieldCursor csvFieldCursor{line};
     csvFieldCursor.next(); // skip the timestamp
@@ -142,11 +194,9 @@ std::variant<Quote, Trade> parseCSVRow(std::string_view line) {
     std::string_view tradeTypeString = csvFieldCursor.next();
     if (tradeTypeString == "Q") {
         return parseQuoteString(line);
-    }
-    else if (tradeTypeString == "T") {
+    } else if (tradeTypeString == "T") {
         return parseTradeString(line);
-    }
-    else {
+    } else {
         throw std::runtime_error("Invalid trade type");
     }
 }
@@ -161,13 +211,11 @@ CsvReader::CsvReader() {
     // Discard the header
     for (int i = 0; i < NUM_LINES_CSV_HEADER; i++) {
         // Ignore characters on the current line until we reach a \n (which is also discarded)
-        fileStream_.ignore(
-            std::numeric_limits<std::streamsize>::max(), '\n'
-        );
+        fileStream_.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     }
 }
 
-std::optional<std::variant<Quote, Trade>> CsvReader::readNextRecord() {
+std::optional<Message> CsvReader::readNextRecord() {
     std::string line;
     if (std::getline(fileStream_, line)) {
         return parseCSVRow(line);
