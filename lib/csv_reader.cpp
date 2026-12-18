@@ -4,12 +4,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
+#include <fcntl.h> // open(), O_RDONLY
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <spanstream>
 #include <stdexcept>
+#include <sys/mman.h> // mmap(), munmap(), madvise()
+#include <sys/stat.h> // fstat(), struct stat
+#include <unistd.h>   // close()
 
 constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
@@ -17,21 +19,6 @@ constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
 // Assume all events occurred starting on Jan 1st 2026
 const std::chrono::sys_days TRADE_STARTING_DATE = {std::chrono::year{2026} / std::chrono::January /
                                                    1};
-
-CsvFieldCursor::CsvFieldCursor(std::string_view CSVString) : csvString(CSVString) {
-    firstCommaPosition = -1;
-    secondCommaPosition = static_cast<int>(csvString.find(','));
-}
-
-std::string_view CsvFieldCursor::next() {
-    // return characters between the two commas (as a string_view)
-    std::string_view next =
-        csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition - 1);
-    firstCommaPosition = secondCommaPosition;
-    secondCommaPosition = static_cast<int>(csvString.find(',', firstCommaPosition + 1));
-    return next;
-}
-
 void validateStreamExtraction(std::istream& stream, std::string_view field,
                               const char* errorMessage) {
     // We fail if the stringstreams fail bit is set OR
@@ -202,25 +189,99 @@ Message parseCSVRow(std::string_view line) {
 }
 
 CsvReader::CsvReader() {
-    // Open the quotes and trades .csv
-    fileStream_ = std::ifstream(CSV_PATH);
-    if (!fileStream_.is_open()) {
-        throw std::runtime_error("Cannot open data CSV file");
+    // Open the file in read only mode
+    fileDescriptor = open(CSV_PATH, O_RDONLY);
+
+    if (fileDescriptor == -1) {
+        throw std::runtime_error("Cannot open CSV file");
+    }
+
+    // Extract file metadata (need to know how many bytes to readout)
+    struct stat fileMetadata; // stat is a predefined structure in POSIX that stores file metadata
+
+    // mmap() cannot map an empty file.
+    if (fstat(fileDescriptor, &fileMetadata) == -1) {
+        close(fileDescriptor);
+        throw std::runtime_error("Failed to get file size");
+    }
+
+    fileSize = static_cast<std::size_t>(fileMetadata.st_size);
+    if (fileSize > 0) {
+        // Map the file into the user's virtual address space
+        // returns a void pointer to the beginning of the view's memory
+        // we cast it into a const char* because the undelying data is text
+        dataPtr = static_cast<const char*>(
+            mmap(nullptr,     // allow os to choose the starting virtual address
+                 fileSize,    // number of bytes in the map
+                 PROT_READ,   // Read-only flag
+                 MAP_PRIVATE, // any permitted modifications to the mapped data will not modify the
+                              // underlying file
+                 fileDescriptor,
+                 0 // offset val, 0 bc we want to start reading from the beginning of the file
+                 ));
+
+        if (dataPtr == MAP_FAILED) {
+            close(fileDescriptor);
+            throw std::runtime_error("File mapping failed");
+        }
+
+        // system call that allows us to tell OS how we intend to access
+        // this region of memory (for prefetching)
+
+        // madvise expects a void*, so we remove the const
+        // C++ allows any non-const object pointer to be implicitly
+        // converted into a void*. We have to manually remove the const though other wise
+        // we'll get a compilation error
+        madvise(const_cast<char*>(dataPtr), fileSize,
+                MADV_SEQUENTIAL // we intend to access this memory sequentially
+        );
+        stream.span(getView());
     }
 
     // Discard the header
     for (int i = 0; i < NUM_LINES_CSV_HEADER; i++) {
         // Ignore characters on the current line until we reach a \n (which is also discarded)
-        fileStream_.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+        stream.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     }
+}
+
+std::string_view CsvFieldCursor::next() {
+    // return characters between the two commas (as a string_view)
+    std::string_view next =
+        csvString.substr(firstCommaPosition + 1, secondCommaPosition - firstCommaPosition - 1);
+    firstCommaPosition = secondCommaPosition;
+    secondCommaPosition = static_cast<int>(csvString.find(',', firstCommaPosition + 1));
+    return next;
+}
+
+CsvFieldCursor::CsvFieldCursor(std::string_view CSVString) : csvString(CSVString) {
+    firstCommaPosition = -1;
+    secondCommaPosition = static_cast<int>(csvString.find(','));
+}
+
+CsvReader::~CsvReader() {
+    // removes the association established by mmap().
+    if (dataPtr && dataPtr != MAP_FAILED) {
+        munmap(const_cast<char*>(dataPtr), fileSize);
+    }
+
+    // open() and mmap() acquire different resources with independent lifetimes
+    // (fileDescriptor and dataPtr)
+    if (fileDescriptor != -1) {
+        close(fileDescriptor);
+    }
+}
+
+const std::string_view CsvReader::getView() const {
+    return {dataPtr, fileSize};
 }
 
 std::optional<Message> CsvReader::readNextRecord() {
     std::string line;
-    if (std::getline(fileStream_, line)) {
+    if (std::getline(stream, line)) {
         return parseCSVRow(line);
     }
-    if (fileStream_.eof() && !fileStream_.bad()) {
+    if (stream.eof() && !stream.bad()) {
         return std::nullopt;
     }
     throw std::runtime_error("Failed to read CSV row");

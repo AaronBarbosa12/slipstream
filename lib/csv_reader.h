@@ -4,17 +4,10 @@
 #include <cstdint>
 #include <fstream>
 #include <optional>
+#include <span>
+#include <spanstream>
 #include <string_view>
 #include <variant>
-
-class CsvReader {
-  public:
-    CsvReader();
-    std::optional<Message> readNextRecord();
-
-  private:
-    std::ifstream fileStream_;
-};
 
 // Reads one CSV row from left to right, treating each comma as a separator.
 class CsvFieldCursor {
@@ -41,3 +34,27 @@ uint32_t parseQuantityString(std::string_view quantityString);
 Quote parseQuoteString(std::string_view quoteString);
 Trade parseTradeString(std::string_view tradeString);
 Message parseCSVRow(std::string_view line);
+
+class CsvReader {
+  public:
+    std::optional<Message> readNextRecord();
+
+    CsvReader();
+    CsvReader(const CsvReader& other) = delete;
+    CsvReader(CsvReader&& other) = delete;
+    CsvReader& operator=(const CsvReader& other) = delete;
+    CsvReader& operator=(CsvReader&& other) = delete;
+    ~CsvReader();
+
+  private:
+    // Integer returned by open() that identifies an open file
+    // within the process and is used by system calls such as mmap(),
+    // fstat(), read(), and close().
+    int fileDescriptor{-1};
+    const char* dataPtr{nullptr}; // start of mapped memory
+    std::size_t fileSize{};       // file size (in bytes)
+
+    const std::string_view getView() const;
+    // initialize stream with an empty span - then replace at the end of constructor body
+    std::ispanstream stream{std::span<const char>{}};
+};
