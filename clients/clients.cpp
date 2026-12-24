@@ -3,6 +3,7 @@
 //
 
 #include "clients.h"
+#include <iostream>
 
 MarketDataClient::MarketDataClient(std::function<void(std::span<const std::byte>)> callback)
     : callback(std::move(callback)) {}

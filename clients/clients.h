@@ -1,35 +1,93 @@
 #ifndef SLIPSTREAM_CLIENTS_H
 #define SLIPSTREAM_CLIENTS_H
 #include <functional>
-#include <queue>
 #include <span>
 #include <thread>
-
+#include "../lib/networking.h"
 #include "../lib/csv_reader.h"
+
+[[nodiscard]] inline Socket connectToServer(const std::string_view listenerHost, const uint16_t listenerPort) {
+  Socket clientSocket{
+    socket(AF_INET,
+      SOCK_STREAM,
+      IPPROTO_TCP)};
+
+  if (clientSocket.get() == -1) {
+    throwSocketError("Failed to create client socket");
+  }
+
+  // Specify the remote server's IPv4 address and port.
+  // Bind socket to IP + port
+  sockaddr_in listeningSocketAddress{};
+  listeningSocketAddress.sin_family = AF_INET;
+  listeningSocketAddress.sin_addr.s_addr = inet_addr(listenerHost.data());
+  listeningSocketAddress.sin_port = htons(listenerPort);
+
+  if (inet_pton(
+    AF_INET, // we're converting an ipv4 address
+    listenerHost.data(), // input ip address
+    &listeningSocketAddress.sin_addr// where to store the output (a binary ip address)
+    ) != 1) {
+      throw std::invalid_argument("Invalid server IP address");
+  }
+
+  // Request a TCP connection to the server.
+  // blocks until a connection is established or we get a failure
+  if (connect(
+          clientSocket.get(), //file descriptor for the local socket
+          reinterpret_cast<const sockaddr*>(&listeningSocketAddress), // remote server's ip + port
+          sizeof(listeningSocketAddress) // Number of bytes in the address structure (remember, we passed in a pointer)
+      ) == -1) {
+        throwSocketError("Failed to connect to server");
+      }
+
+  return clientSocket;
+}
 
 class MarketDataClient {
   private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
+    Socket marketDataSocket;
 
     // fixed size buffer to write Quote objects into before they get sent over the connection
     std::array<std::byte, frameSize> quoteBuffer{};
-    std::function<void(std::span<const std::byte>)> callback;
+    std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
+      ssize_t bytesSent = send(
+          marketDataSocket.get(), // Connected socket's file descriptor
+          messageBuffer.data(), // Pointer to the bytes we want to send
+          messageBuffer.size(),  // Number of bytes to send (for a byte span)
+          0                       // Default behavior
+      );
+    };
 
   public:
+    explicit MarketDataClient() = default;
     explicit MarketDataClient(std::function<void(std::span<const std::byte>)> callback);
 
     void sendQuote(const Quote& quote);
+
+    void connect() {
+        marketDataSocket = connectToServer(marketDataListenerHost, marketDataListenerPort);
+    }
 };
 
 class OrderEntryClient {
   private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Trade);
+    Socket orderEntrySocket;
 
     // Fixed-size buffer for encoding outgoing trade frames.
     std::array<std::byte, frameSize> tradeBuffer{};
-    std::function<void(std::span<const std::byte>)> callback;
-
+    std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
+      ssize_t bytesSent = send(
+          orderEntrySocket.get(), // Connected socket's file descriptor
+          messageBuffer.data(), // Pointer to the bytes we want to send
+          messageBuffer.size(),  // Number of bytes to send (for a byte span)
+          0                       // Default behavior
+      );
+  };
   public:
+    explicit OrderEntryClient() = default;
     explicit OrderEntryClient(std::function<void(std::span<const std::byte>)> callback);
 
     void sendTrade(const Trade& trade);
@@ -39,6 +97,10 @@ class OrderEntryClient {
     void onNewOrder(const NewOrder& order);
     void onHeartbeat(const Heartbeat& heartbeat);
     void onSessionControl(const SessionControl& control);
+
+    void connect() {
+       orderEntrySocket = connectToServer(orderEntryListenerHost, orderEntryListenerPort);
+    }
 };
 
 class TradeQuoteEmitter {
@@ -48,8 +110,10 @@ class TradeQuoteEmitter {
     OrderEntryClient* orderEntryClient;
 
   public:
-    explicit TradeQuoteEmitter(CsvReader* reader, MarketDataClient* marketDataClient,
-                               OrderEntryClient* orderEntryClient);
+    explicit TradeQuoteEmitter(
+      CsvReader* reader,
+      MarketDataClient* marketDataClient,
+      OrderEntryClient* orderEntryClient);
 
     void run(std::stop_token stopToken);
 };
