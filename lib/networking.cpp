@@ -46,7 +46,7 @@ ByteStreamSimulator::ByteStreamSimulator(const std::vector<Message>& messages,
 
 std::optional<uint16_t> ByteStreamSimulator::GetData(std::byte* bytePtr, const uint16_t maxLength) {
     if (currentPosition_ >= byteStreamSize_ || packetSizesIter_ == packetSizes_.end()) {
-        return std::nullopt;
+        return 0;
     }
 
     if (maxLength == 0) {
@@ -131,79 +131,81 @@ Message ByteStreamHandler::decodeMessage(std::byte* bytesPtr, uint8_t messageTyp
 ByteStreamHandler::ByteStreamHandler(IByteStream* byteStreamProvider)
     : _byteStreamProvider(byteStreamProvider) {}
 
-void ByteStreamHandler::start(std::function<void(const Message&)> onMessage) {
-    // Allocate buffer to store incoming bytes
-    // As per the FrameHeader definition - the body length can be
-    // any number that fits in a uint16_t
-    constexpr uint16_t bufferAllocationSize = std::numeric_limits<uint16_t>::max();
-    auto bytes = std::make_unique<std::byte[]>(bufferAllocationSize);
+void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)> onMessage, std::size_t maxBytesToProcess) {
+    std::size_t byteBudget{maxBytesToProcess};
 
-    uint16_t totalReceivedBytes = 0; // How many bytes have been read into the buffer so far
-    uint16_t messageSize{};          // Expected length of current message (not including header)
-    FrameHeader header;
-
-    while (true) {
-        constexpr uint16_t headerSize = sizeof(header);
-
+    // keep running while we can still receive bytes OR there are unprocessed messages in the buffer
+    while (byteBudget > 0 ||
+           (bufferState.messageSize > 0 && bufferState.totalBufferedBytes >= bufferState.messageSize + HEADER_SIZE)) {
         uint16_t numBytesToRead{};
-        if (totalReceivedBytes < headerSize) {
+        if (bufferState.totalBufferedBytes < HEADER_SIZE) {
             // ^ if true, we don't know the true messageSize yet (haven't received the full
             // header yet), so instead just grab as many bytes as we can.
-            numBytesToRead = bufferAllocationSize - totalReceivedBytes;
-        } else if (messageSize < (totalReceivedBytes - headerSize)) {
+            numBytesToRead = bufferState.bufferAllocationSize - bufferState.totalBufferedBytes;
+        } else if (bufferState.messageSize < (bufferState.totalBufferedBytes - HEADER_SIZE)) {
             // no need to read more until we're done parsing the current message(s)
             numBytesToRead = 0;
         } else {
             numBytesToRead =
-                messageSize -
-                (totalReceivedBytes - headerSize); // read out just enough to get the next message
+                bufferState.messageSize -
+                (bufferState.totalBufferedBytes - HEADER_SIZE); // read out just enough to get the next message
         }
+
+        numBytesToRead = static_cast<uint16_t>(
+            std::min<std::size_t>(byteBudget, numBytesToRead)
+        );
 
         if (numBytesToRead > 0) {
             std::optional<uint16_t> numBytesReceived =
-                _byteStreamProvider->GetData(bytes.get() + totalReceivedBytes, numBytesToRead);
+                _byteStreamProvider->GetData(bufferState.bytes.get() + bufferState.totalBufferedBytes, numBytesToRead);
 
             if (!numBytesReceived.has_value()) {
-                if (totalReceivedBytes != 0) {
-                    throw std::runtime_error("Stream ended with an incomplete frame");
-                }
-                break; // no more data to read out, we're done
+                throw std::runtime_error("Stream ended abruptly");
+                // if (bufferState.totalBufferedBytes != 0) {
+                //     throw std::runtime_error("Stream ended with an incomplete frame");
+                // }
+                // break; // no more data to read out, we're done
+            }
+            if (numBytesReceived.value() == 0) {
+                // nothing left to process
+                break;
             }
 
-            totalReceivedBytes += numBytesReceived.value();
+            bufferState.totalBufferedBytes += numBytesReceived.value();
+            byteBudget -= numBytesReceived.value();
         }
         /*
          * Step 1: Decode the message header
-         * - totalReceivedBytes >= sizeof(FrameHeader): We've received enough bytes to decode
+         * - totalBufferedBytes >= sizeof(FrameHeader): We've received enough bytes to decode
          * the Header
          * - messageSize == 0: We haven't decoded the header already
          */
-        if (totalReceivedBytes >= headerSize && messageSize == 0) {
-            std::memcpy(&header, bytes.get(), headerSize);
-            messageSize = header.body_len;
+        if (bufferState.totalBufferedBytes >= HEADER_SIZE && bufferState.messageSize == 0) {
+            std::memcpy(&bufferState.header, bufferState.bytes.get(), HEADER_SIZE);
+            bufferState.messageSize = bufferState.header.body_len;
         }
 
         /*
          * Step 2: Check whether the whole message has arrived.
          */
-        if (messageSize != 0 && (totalReceivedBytes - headerSize) >= messageSize) {
-            Message reconstructedMessage = decodeMessage(bytes.get(), header.msg_type);
+        if (bufferState.messageSize != 0 && (bufferState.totalBufferedBytes - HEADER_SIZE) >= bufferState.messageSize) {
+            Message reconstructedMessage = decodeMessage(bufferState.bytes.get(), bufferState.header.msg_type);
             onMessage(reconstructedMessage);
 
             // Get ready to receive the next message
 
             // Move the next message to the start of the buffer
-            std::memmove(bytes.get(),                                    // Destination
-                         bytes.get() + (headerSize + messageSize),       // Source
-                         totalReceivedBytes - (messageSize + headerSize) // Amount to move
+            std::memmove(bufferState.bytes.get(),  // Destination
+                         bufferState.bytes.get() + (HEADER_SIZE + bufferState.messageSize),       // Source
+                         bufferState.totalBufferedBytes - (bufferState.messageSize + HEADER_SIZE) // Amount to move
             );
-            totalReceivedBytes -= (messageSize + headerSize);
-            if (totalReceivedBytes >= headerSize) {
-                std::memcpy(&header, bytes.get(), headerSize);
-                messageSize = header.body_len;
+            bufferState.totalBufferedBytes -= (bufferState.messageSize + HEADER_SIZE);
+            if (bufferState.totalBufferedBytes >= HEADER_SIZE) {
+                std::memcpy(&bufferState.header, bufferState.bytes.get(), HEADER_SIZE);
+                bufferState.messageSize = bufferState.header.body_len;
             } else {
-                messageSize = 0;
-                header = FrameHeader();
+                bufferState.messageSize = 0;
+                bufferState.header = FrameHeader();
             }
         }
     }

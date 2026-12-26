@@ -20,6 +20,8 @@
 #include <arpa/inet.h>// For networking operations
 #include <thread>
 
+constexpr static uint16_t HEADER_SIZE = sizeof(FrameHeader);
+
 constexpr int RANDOM_SEED = std::mt19937::default_seed;
 
 constexpr std::string_view marketDataListenerHost = "127.0.0.1";
@@ -94,14 +96,28 @@ public:
   TCPByteStream& operator=(TCPByteStream&&) = delete;
 
   virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
-    size_t bytesReceived = recv(
+    const ssize_t bytesReceived = recv(
         socket.get(), // Connected socket's file descriptor
         bytePtr,            // Where to write the incoming bytes
         maxLength,          // Maximum number of bytes to receive
-        0                   // Default behaviour
+        MSG_DONTWAIT       // Non-blocking
     );
-    if (bytesReceived == -1) { // An error occurred. Check errno to determine why.
+    if (bytesReceived == 0) { // Connection closed
       return std::nullopt;
+    }
+    if (bytesReceived == -1) {
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        // nothing availiable right now
+        return 0;
+      }
+      else if (errno == EINTR) {
+        // interrupted system call, retry
+        return 0;
+      }
+      else {
+        // socket error
+        return std::nullopt;
+      }
     }
     return bytesReceived;
   }
@@ -122,6 +138,11 @@ class ByteStreamSimulator : public IByteStream {
     ByteStreamSimulator& operator=(ByteStreamSimulator&&) = delete;
     ~ByteStreamSimulator() override = default;
 
+    size_t getSize() const {
+      return byteStreamSize_;
+    };
+
+
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override;
 
   private:
@@ -139,23 +160,30 @@ class ByteStreamSimulator : public IByteStream {
 
 // Processes incoming stream of data in real time and
 // converts it to corresponding object
-struct IFeedTransport {
-    virtual ~IFeedTransport() = default;
-    virtual void
-    start(std::function<void(const Message&)>
-              onMessage) = 0; // callback format std::function<ReturnType(ParameterTypes...)>
+struct BufferState {
+  // Allocate buffer to store incoming bytes
+  // As per the FrameHeader definition - the body length can be
+  // any number that fits in a uint16_t
+  constexpr static uint16_t bufferAllocationSize = std::numeric_limits<uint16_t>::max();
+
+  std::unique_ptr<std::byte[]> bytes = std::make_unique<std::byte[]>(bufferAllocationSize);
+
+  uint16_t totalBufferedBytes = 0; // How many bytes have been read into the buffer so far
+  uint16_t messageSize{};          // Expected length of current message (not including header)
+  FrameHeader header;
 };
 
-class ByteStreamHandler : public IFeedTransport {
+class ByteStreamHandler {
   private:
     IByteStream* _byteStreamProvider;
+    BufferState bufferState;
 
     static Message decodeMessage(std::byte* bytesPtr, uint8_t messageType);
 
   public:
     ByteStreamHandler(IByteStream* byteStreamProvider);
 
-    void start(std::function<void(const Message&)> onMessage) override;
+    void processAvailableBytes(std::function<void(const Message&)> onMessage, const size_t maxBytesToProcess);
 };
 
 #endif // SLIPSTREAM_NETWORKING_H

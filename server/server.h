@@ -104,30 +104,6 @@ private:
         return Socket(clientSocket);
     }
 
-    //  void pollSocketStates(){
-    //     while (true) {
-    //         std::lock_guard<std::mutex> lock(pollMutex);
-    //         const int pollResult = poll(
-    //             listeningSockets, // Array of sockets we're monitoring
-    //             2, //Number of sockets
-    //             500); // Wait up to 500 milliseconds
-    //
-    //         if (pollResult == 0) {
-    //             // Timeout expired
-    //             // Return to beginning of the loop and see if a
-    //             // stop was requested
-    //             throwSocketError("Poll timed out");
-    //         }
-    //         if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN){
-    //             // std::clog << "Trade Ready for processing" << '\n';
-    //             marketDataCondition.notify_all();
-    //         }
-    //         if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
-    //             // std::clog << "Quote Ready for processing" << '\n';
-    //             orderEntryCondition.notify_all();
-    //         }
-    //     }
-    // }
      void establishServerClientConnections(const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
         listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
         listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
@@ -173,15 +149,6 @@ private:
         TCPByteStream marketDataByteStream{marketDataSocket};
         ByteStreamHandler marketDataByteStreamHandler(&marketDataByteStream);
 
-        // std::jthread marketDataByteStreamThread(
-        //     &ByteStreamHandler::start,
-        //     &marketDataByteStreamHandler,
-        //      [](const Message& message)->void {
-        //         std::clog << std::get<Quote>(message).symbol << '\n';
-        //         std::clog << "Successfully recieved message from marketData client" << '\n';
-        //         std::clog << '\n';
-        // });
-
         while (!stopToken.stop_requested()) {
             const int result = poll(
                 listeningSockets, // Array of sockets we're monitoring
@@ -200,7 +167,8 @@ private:
             }
 
             if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN) {
-
+                // marketDataByteStreamHandler.process
+                break;
             }
 
             // if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
