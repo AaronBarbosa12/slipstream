@@ -1,6 +1,7 @@
 #ifndef SLIPSTREAM_SERVER_H
 #define SLIPSTREAM_SERVER_H
 
+#include <condition_variable>
 #include <system_error>
 #include <unistd.h>
 #include <utility>
@@ -10,15 +11,19 @@
 #include <poll.h>
 #include <thread>
 
+constexpr int MARKET_DATA_SOCKET_INT = 0;
+constexpr int ORDER_ENTRY_SOCKET_INT = 1;
+
 class SlipstreamServer {
 private:
-    // Sockets responsible for establishing connections
-    Socket marketDataListenerSocket;
-    Socket orderEntryListenerSocket;
-
     // Sockets responsible for exchanging actual data
     Socket marketDataSocket;
     Socket orderEntrySocket;
+    pollfd listeningSockets[2]{};
+
+    std::mutex pollMutex;
+    std::condition_variable marketDataCondition;
+    std::condition_variable orderEntryCondition;
 
     [[nodiscard]] static Socket createListeningSocket(std::string_view host, uint16_t port) {
         /*
@@ -103,28 +108,44 @@ private:
         return Socket(clientSocket);
     }
 
-    // [[nodiscard]] static std::pair<Socket, Socket> createSockets(const std::string_view host, const uint16_t port) {
-    //     Socket listeningSocket = createListeningSocket(host, port);
-    //     Socket dataSocket = createDataExchangeSocket(listeningSocket);
-    //     return {std::move(listeningSocket), std::move(dataSocket)};
-    // }
+     void pollSocketStates(){
+        while (true) {
+            std::lock_guard<std::mutex> lock(pollMutex);
+            const int pollResult = poll(
+                listeningSockets, // Array of sockets we're monitoring
+                2, //Number of sockets
+                500); // Wait up to 500 milliseconds
 
+            if (pollResult == 0) {
+                // Timeout expired
+                // Return to beginning of the loop and see if a
+                // stop was requested
+                throwSocketError("Poll timed out");
+            }
+            if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN){
+                // std::clog << "Trade Ready for processing" << '\n';
+                marketDataCondition.notify_all();
+            }
+            if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
+                // std::clog << "Quote Ready for processing" << '\n';
+                orderEntryCondition.notify_all();
+            }
+        }
+    }
 public:
     void run(std::stop_token stopToken) {
-        marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
-        orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
+        // Sockets responsible for establishing connections
+        Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
+        Socket orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
 
-        pollfd listeningSockets[2]{};
-        listeningSockets[0].fd = marketDataListenerSocket.get();
-        listeningSockets[0].events = POLLIN;
+        listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
+        listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
-        listeningSockets[1].fd = orderEntryListenerSocket.get();
-        listeningSockets[1].events = POLLIN;
+        listeningSockets[ORDER_ENTRY_SOCKET_INT].fd = orderEntryListenerSocket.get();
+        listeningSockets[ORDER_ENTRY_SOCKET_INT].events = POLLIN;
 
-
-        static int maxRetries = 5;
-        int numberOfRetries{};
-        while (numberOfRetries < maxRetries && (marketDataSocket.get() == -1 || orderEntrySocket.get() == -1)) {
+        std::clog << "Attempting to connect to clients" << '\n';
+        while (marketDataSocket.get() == -1 || orderEntrySocket.get() == -1) {
             const int result = poll(
                 listeningSockets, // Array of sockets we're monitoring
                 2, //Number of sockets
@@ -137,27 +158,32 @@ public:
                 throwSocketError("Poll timed out");
             }
 
-            if (listeningSockets[0].revents & POLLIN) {
+            if (marketDataSocket.get() == -1 && (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)){
                 // Accept Market Data messages
                 marketDataSocket = createDataExchangeSocket(marketDataListenerSocket);
                 std::clog << "Successfully connected to MarketData Client" << '\n';
             }
 
-            if (listeningSockets[1].revents & POLLIN) {
+            if (orderEntrySocket.get() == -1 && (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN)) {
                 // Accept order entry messages
                 orderEntrySocket = createDataExchangeSocket(orderEntryListenerSocket);
                 std::clog << "Successfully connected to OrderEntry Client" << '\n';
             }
-            ++numberOfRetries;
         }
+        listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataSocket.get();
+        listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
+
+        listeningSockets[ORDER_ENTRY_SOCKET_INT].fd = orderEntrySocket.get();
+        listeningSockets[ORDER_ENTRY_SOCKET_INT].events = POLLIN;
+
+        std::jthread socketListeningThread(
+            &SlipstreamServer::pollSocketStates,
+            this
+        );
 
         // Process incoming quotes and trades
-        // std::cout << marketDataSocket.get() << '\n';
-        TCPByteStream marketDataByteStream{marketDataSocket};
+        TCPByteStream marketDataByteStream{marketDataSocket, &pollMutex, &marketDataCondition};
         ByteStreamHandler marketDataByteStreamHandler(&marketDataByteStream);
-
-        TCPByteStream orderEntryByteStream{orderEntrySocket};
-        ByteStreamHandler orderEntryByteStreamHandler(&orderEntryByteStream);
 
         std::jthread marketDataByteStreamThread(
             &ByteStreamHandler::start,
@@ -168,15 +194,18 @@ public:
                 std::clog << '\n';
         });
 
-        std::jthread orderEntryByteStreamThread(
-            &ByteStreamHandler::start,
-            &orderEntryByteStreamHandler,
-            [](const Message& message)->void {
-                std::clog << std::get<Trade>(message).symbol << '\n';
-                std::clog << "Successfully recieved message from orderEntry client" << '\n';
-                std::clog << '\n';
-            }
-        );
+        // TCPByteStream orderEntryByteStream{orderEntrySocket};
+        // ByteStreamHandler orderEntryByteStreamHandler(&orderEntryByteStream);
+        //
+        // std::jthread orderEntryByteStreamThread(
+        //     &ByteStreamHandler::start,
+        //     &orderEntryByteStreamHandler,
+        //     [](const Message& message)->void {
+        //         std::clog << std::get<Trade>(message).symbol << '\n';
+        //         std::clog << "Successfully recieved message from orderEntry client" << '\n';
+        //         std::clog << '\n';
+        //     }
+        // );
     }
 };
 #endif //SLIPSTREAM_SERVER_H

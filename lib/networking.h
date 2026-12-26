@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <unistd.h>
@@ -16,6 +18,7 @@
 #include <variant>
 #include <vector>
 #include <arpa/inet.h>// For networking operations
+#include <thread>
 
 constexpr int RANDOM_SEED = std::mt19937::default_seed;
 
@@ -78,9 +81,11 @@ size_t getMessageSize(const Message& message);
 class TCPByteStream : public IByteStream {
 private:
   const Socket& socket;
+  std::mutex* pollMutex;
+  std::condition_variable* cv;
 
 public:
-  explicit TCPByteStream(const Socket& socket) : socket(socket) {}
+  explicit TCPByteStream(const Socket& socket, std::mutex* pollMutex, std::condition_variable* cv) : socket(socket), pollMutex(pollMutex), cv(cv) {}
 
   // Delete copy constructor and copy assignment
   TCPByteStream(const TCPByteStream&) = delete;
@@ -91,6 +96,9 @@ public:
   TCPByteStream& operator=(TCPByteStream&&) = delete;
 
   virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
+    std::unique_lock<std::mutex> lock(*pollMutex);
+    (*cv).wait(lock);
+
     size_t bytesReceived = recv(
         socket.get(), // Connected socket's file descriptor
         bytePtr,            // Where to write the incoming bytes
