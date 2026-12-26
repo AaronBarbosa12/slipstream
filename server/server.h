@@ -21,10 +21,6 @@ private:
     Socket orderEntrySocket;
     pollfd listeningSockets[2]{};
 
-    std::mutex pollMutex;
-    std::condition_variable marketDataCondition;
-    std::condition_variable orderEntryCondition;
-
     [[nodiscard]] static Socket createListeningSocket(std::string_view host, uint16_t port) {
         /*
          * Create a listening port which accepts incoming connections.
@@ -108,36 +104,31 @@ private:
         return Socket(clientSocket);
     }
 
-     void pollSocketStates(){
-        while (true) {
-            std::lock_guard<std::mutex> lock(pollMutex);
-            const int pollResult = poll(
-                listeningSockets, // Array of sockets we're monitoring
-                2, //Number of sockets
-                500); // Wait up to 500 milliseconds
-
-            if (pollResult == 0) {
-                // Timeout expired
-                // Return to beginning of the loop and see if a
-                // stop was requested
-                throwSocketError("Poll timed out");
-            }
-            if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN){
-                // std::clog << "Trade Ready for processing" << '\n';
-                marketDataCondition.notify_all();
-            }
-            if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
-                // std::clog << "Quote Ready for processing" << '\n';
-                orderEntryCondition.notify_all();
-            }
-        }
-    }
-public:
-    void run(std::stop_token stopToken) {
-        // Sockets responsible for establishing connections
-        Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
-        Socket orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
-
+    //  void pollSocketStates(){
+    //     while (true) {
+    //         std::lock_guard<std::mutex> lock(pollMutex);
+    //         const int pollResult = poll(
+    //             listeningSockets, // Array of sockets we're monitoring
+    //             2, //Number of sockets
+    //             500); // Wait up to 500 milliseconds
+    //
+    //         if (pollResult == 0) {
+    //             // Timeout expired
+    //             // Return to beginning of the loop and see if a
+    //             // stop was requested
+    //             throwSocketError("Poll timed out");
+    //         }
+    //         if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN){
+    //             // std::clog << "Trade Ready for processing" << '\n';
+    //             marketDataCondition.notify_all();
+    //         }
+    //         if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
+    //             // std::clog << "Quote Ready for processing" << '\n';
+    //             orderEntryCondition.notify_all();
+    //         }
+    //     }
+    // }
+     void establishServerClientConnections(const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
         listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
         listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
@@ -170,29 +161,64 @@ public:
                 std::clog << "Successfully connected to OrderEntry Client" << '\n';
             }
         }
+        // start listening to the newly establish sockets
         listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataSocket.get();
         listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
         listeningSockets[ORDER_ENTRY_SOCKET_INT].fd = orderEntrySocket.get();
         listeningSockets[ORDER_ENTRY_SOCKET_INT].events = POLLIN;
+    }
 
-        std::jthread socketListeningThread(
-            &SlipstreamServer::pollSocketStates,
-            this
-        );
-
-        // Process incoming quotes and trades
-        TCPByteStream marketDataByteStream{marketDataSocket, &pollMutex, &marketDataCondition};
+    void processIncomingMessages(std::stop_token stopToken) {
+        TCPByteStream marketDataByteStream{marketDataSocket};
         ByteStreamHandler marketDataByteStreamHandler(&marketDataByteStream);
 
-        std::jthread marketDataByteStreamThread(
-            &ByteStreamHandler::start,
-            &marketDataByteStreamHandler,
-             [](const Message& message)->void {
-                std::clog << std::get<Quote>(message).symbol << '\n';
-                std::clog << "Successfully recieved message from marketData client" << '\n';
-                std::clog << '\n';
-        });
+        // std::jthread marketDataByteStreamThread(
+        //     &ByteStreamHandler::start,
+        //     &marketDataByteStreamHandler,
+        //      [](const Message& message)->void {
+        //         std::clog << std::get<Quote>(message).symbol << '\n';
+        //         std::clog << "Successfully recieved message from marketData client" << '\n';
+        //         std::clog << '\n';
+        // });
+
+        while (!stopToken.stop_requested()) {
+            const int result = poll(
+                listeningSockets, // Array of sockets we're monitoring
+                2, //Number of sockets
+                500); // Wait up to 500 milliseconds
+
+            if (result == 0) {
+                // Timeout expired
+                // Return to beginning of the loop and see if a
+                // stop was requested
+                continue;
+            }
+
+            if (result == -1) {
+                throwSocketError("Connection failure");
+            }
+
+            if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN) {
+
+            }
+
+            // if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
+            //
+            // }
+        }
+    }
+
+public:
+    void run(std::stop_token stopToken) {
+        // Sockets responsible for establishing connections
+        Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
+        Socket orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
+
+        establishServerClientConnections(marketDataListenerSocket, orderEntryListenerSocket);
+        processIncomingMessages(std::move(stopToken));
+
+        // Process incoming quotes and trades
 
         // TCPByteStream orderEntryByteStream{orderEntrySocket};
         // ByteStreamHandler orderEntryByteStreamHandler(&orderEntryByteStream);
