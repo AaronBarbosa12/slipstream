@@ -46,7 +46,7 @@ ByteStreamSimulator::ByteStreamSimulator(const std::vector<Message>& messages,
 
 std::optional<uint16_t> ByteStreamSimulator::GetData(std::byte* bytePtr, const uint16_t maxLength) {
     if (currentPosition_ >= byteStreamSize_ || packetSizesIter_ == packetSizes_.end()) {
-        return 0;
+        return std::nullopt;
     }
 
     if (maxLength == 0) {
@@ -128,10 +128,17 @@ Message ByteStreamHandler::decodeMessage(std::byte* bytesPtr, uint8_t messageTyp
     }
 }
 
-ByteStreamHandler::ByteStreamHandler(IByteStream* byteStreamProvider)
-    : _byteStreamProvider(byteStreamProvider) {}
+ByteStreamHandler::ByteStreamHandler(IByteStream* byteStreamProvider, const std::function<void(const Message&)> onMessage)
+    : _byteStreamProvider(byteStreamProvider), onMessage(onMessage) {}
 
-void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)> onMessage, std::size_t maxBytesToProcess) {
+StreamStatus ByteStreamHandler::processAvailableBytes(std::size_t maxBytesToProcess) {
+    /*
+     * Read a fixed amount of bytes from the socket into the buffer
+     * Process any complete messages we receive
+     *
+     * This is to prevent a single client from monopolizing the CPU
+     */
+
     std::size_t byteBudget{maxBytesToProcess};
 
     // keep running while we can still receive bytes OR there are unprocessed messages in the buffer
@@ -160,15 +167,14 @@ void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)
                 _byteStreamProvider->GetData(bufferState.bytes.get() + bufferState.totalBufferedBytes, numBytesToRead);
 
             if (!numBytesReceived.has_value()) {
-                throw std::runtime_error("Stream ended abruptly");
-                // if (bufferState.totalBufferedBytes != 0) {
-                //     throw std::runtime_error("Stream ended with an incomplete frame");
-                // }
-                // break; // no more data to read out, we're done
+                if (bufferState.totalBufferedBytes != 0) {
+                    throw std::runtime_error("Stream ended with an incomplete frame");
+                }
+                return StreamStatus::Completed;
             }
             if (numBytesReceived.value() == 0) {
-                // nothing left to process
-                break;
+                // nothing left to process for now
+                return StreamStatus::Active;
             }
 
             bufferState.totalBufferedBytes += numBytesReceived.value();
@@ -182,7 +188,14 @@ void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)
          */
         if (bufferState.totalBufferedBytes >= HEADER_SIZE && bufferState.messageSize == 0) {
             std::memcpy(&bufferState.header, bufferState.bytes.get(), HEADER_SIZE);
+
+            // validate messageSize is equal to the expected value
+            if (getMessageSize(bufferState.header.msg_type) != bufferState.header.body_len) {
+                throw std::runtime_error("Invalid frame body length");
+            }
+
             bufferState.messageSize = bufferState.header.body_len;
+
         }
 
         /*
@@ -202,6 +215,12 @@ void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)
             bufferState.totalBufferedBytes -= (bufferState.messageSize + HEADER_SIZE);
             if (bufferState.totalBufferedBytes >= HEADER_SIZE) {
                 std::memcpy(&bufferState.header, bufferState.bytes.get(), HEADER_SIZE);
+
+                // validate messageSize is equal to the expected value
+                if (getMessageSize(bufferState.header.msg_type) != bufferState.header.body_len) {
+                    throw std::runtime_error("Invalid frame body length");
+                }
+
                 bufferState.messageSize = bufferState.header.body_len;
             } else {
                 bufferState.messageSize = 0;
@@ -209,4 +228,5 @@ void ByteStreamHandler::processAvailableBytes(std::function<void(const Message&)
             }
         }
     }
+    return StreamStatus::Active;
 }
