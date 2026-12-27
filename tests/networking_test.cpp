@@ -10,7 +10,7 @@
 TEST(NetworkTest, TestByteStreamSimulator) {
     // Read a few entries from the CSV and see if we can accurately read them out
     // with the ByteStreamHandler
-    CsvReader reader;
+    CsvReader reader("SYNTH3");
     std::vector<Message> records;
     for (int i = 0; i < 4; ++i) {
         const auto record = reader.readNextRecord();
@@ -118,7 +118,8 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     constexpr int numEntriesToRead = 5;
 
     // Read the first `numEntriesToRead` entries and extract their timestamps.
-    CsvReader csvReader{};
+    std::string symbol = "SYNTH2";
+    CsvReader csvReader{symbol};
     std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
     for (auto& timestamp : expectedFlightTimes) {
         const auto record = csvReader.readNextRecord();
@@ -147,7 +148,7 @@ TEST(NetworkTest, TestMessageTimingOffline) {
 
     MarketDataClient marketDataClient{recordArrival};
     OrderEntryClient orderEntryClient{recordArrival};
-    CsvReader csvReaderTwo{};
+    CsvReader csvReaderTwo{symbol};
 
     TradeQuoteEmitter emitter{&csvReaderTwo, &marketDataClient, &orderEntryClient};
     emitter.run(stopSource.get_token());

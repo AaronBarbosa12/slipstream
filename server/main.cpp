@@ -12,24 +12,24 @@
 #include "../clients/clients.h"
 
 int main(int argc, char* argv[]) {
-    // CLI::App app{"Slipstream Trading Server"};
+    CLI::App app{"Slipstream Trading Server"};
 
-    // SlipstreamServer server{};
-    // server.run();
-    // Config config{};
+    Config config{};
 
-    // app.add_option("--symbol", config.symbol, "Instrument to trade")
-    //     ->required();
-    //
+    app.add_option("--symbol",
+        config.symbol, // target where the parsed value is stored
+        "Instrument to trade")
+        ->required();
+
     // app.add_option("--max-quantity", config.maxQuantity)
     //     ->required();
     //
     // app.add_option("--participation-cap", config.participationCap)
     //     ->required();
     //
-    // app.add_option("--vwap-window-ms", config.vwapWindowMs)
-    //     ->required();
-    //
+    app.add_option("--vwap-window-ms", config.vwapWindowMs)
+        ->required();
+
     // app.add_option("--band-bps", config.bandBps)
     //     ->required();
 
@@ -69,7 +69,7 @@ int main(int argc, char* argv[]) {
     OrderEntryClient orderEntryClient{};
     orderEntryClient.connect();
 
-    CsvReader csvReader{};
+    CsvReader csvReader{config.symbol};
     TradeQuoteEmitter emitter{&csvReader, &marketDataClient, &orderEntryClient};
     std::jthread clientThread(
          &TradeQuoteEmitter::run, &emitter

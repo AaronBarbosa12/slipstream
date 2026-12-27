@@ -188,7 +188,7 @@ Message parseCSVRow(std::string_view line) {
     }
 }
 
-CsvReader::CsvReader() {
+CsvReader::CsvReader(std::string_view symbol): symbol(symbol) {
     // Open the file in read only mode
     fileDescriptor = open(CSV_PATH, O_RDONLY);
 
@@ -278,11 +278,19 @@ const std::string_view CsvReader::getView() const {
 
 std::optional<Message> CsvReader::readNextRecord() {
     std::string line;
-    if (std::getline(stream, line)) {
-        return parseCSVRow(line);
-    }
-    if (stream.eof() && !stream.bad()) {
-        return std::nullopt;
-    }
-    throw std::runtime_error("Failed to read CSV row");
+    // Filter lines by symbol
+    do {
+        std::getline(stream, line);
+
+        if (stream.eof() && !stream.bad()) {
+            return std::nullopt;
+        }
+        // extract symbol
+        CsvFieldCursor csvFieldCursor{line};
+        csvFieldCursor.next(); // skip the timestamp
+        csvFieldCursor.next(); // skip the trade type
+        if (csvFieldCursor.next() == symbol) {
+            return parseCSVRow(line);
+        }
+    }while (true);
 }
