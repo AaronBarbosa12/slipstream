@@ -8,11 +8,13 @@
 #include <arpa/inet.h>// For networking operations
 #include "../lib/networking.h"
 #include <iostream>
+#include <latch>
 #include <poll.h>
 #include <thread>
 
 constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
+constexpr size_t MAX_BYTES_TO_PROCESS = 1024;
 
 class SlipstreamServer {
 private:
@@ -46,6 +48,21 @@ private:
         if (listeningSocket.get() == -1) {
             throwSocketError("Failed to create socket");
         }
+
+        /*
+         * Before binding, allow address reuse
+         * a previous connection might still be in the TIME_WAIT state.
+         */
+        const int enable = 1;
+        if (setsockopt(
+                listeningSocket.get(), // Socket to configure
+                SOL_SOCKET,            // Socket-level option
+                SO_REUSEADDR,          // Enable address reuse
+                &enable,               // Pointer to the option value
+                sizeof(enable)         // Size of the option value
+            ) == -1) {
+            throwSocketError("Failed to enable SO_REUSEADDR");
+            }
 
         // Bind socket to IP + port
         sockaddr_in socketAddr{}; // Struct holding an IPv4 address and port.
@@ -122,9 +139,14 @@ private:
                 // Timeout expired
                 // Return to beginning of the loop and see if a
                 // stop was requested
-                throwSocketError("Poll timed out");
+                continue;
             }
-
+            if (result == -1) {
+                if (errno == EINTR) { // poll() sys call failed, retry
+                    continue;
+                }
+                throwSocketError("Failed to poll listening sockets");
+            }
             if (marketDataSocket.get() == -1 && (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)){
                 // Accept Market Data messages
                 marketDataSocket = createDataExchangeSocket(marketDataListenerSocket);
@@ -147,8 +169,24 @@ private:
 
     void processIncomingMessages(std::stop_token stopToken) {
         TCPByteStream marketDataByteStream{marketDataSocket};
-        ByteStreamHandler marketDataByteStreamHandler(&marketDataByteStream);
+        ByteStreamHandler marketDataByteStreamHandler(
+            &marketDataByteStream,
+            [](const Message& message)->void {
+            std::clog << std::get<Quote>(message).symbol << '\n';
+            std::clog << "Successfully received message from marketData client" << '\n';
+            std::clog << '\n';
+        });
 
+        TCPByteStream orderEntryByteStream{orderEntrySocket};
+        ByteStreamHandler orderEntryByteStreamHandler(
+            &orderEntryByteStream,
+            [](const Message& message)->void {
+            std::clog << std::get<Trade>(message).symbol << '\n';
+            std::clog << "Successfully received message from orderEntry client" << '\n';
+            std::clog << '\n';
+        });
+
+        std::array<StreamStatus, 2> streamStates = {StreamStatus::Active, StreamStatus::Active};
         while (!stopToken.stop_requested()) {
             const int result = poll(
                 listeningSockets, // Array of sockets we're monitoring
@@ -163,43 +201,64 @@ private:
             }
 
             if (result == -1) {
-                throwSocketError("Connection failure");
+                if (errno == EINTR) {
+                    continue; // poll() system call failed, retry
+                }
+                throwSocketError("Failed to poll listening sockets");
             }
 
-            if (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN) {
-                // marketDataByteStreamHandler.process
+            const auto marketDataStatus = listeningSockets[MARKET_DATA_SOCKET_INT].revents;
+            const auto orderEntryStatus = listeningSockets[ORDER_ENTRY_SOCKET_INT].revents;
+            if (marketDataStatus & (
+                POLLIN | // Socket ready for reading
+                POLLHUP   // Peer closed its connection, read out the remaining bytes
+                )){
+                streamStates[MARKET_DATA_SOCKET_INT] = marketDataByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
+            }
+            else if (
+                marketDataStatus & (POLLNVAL | POLLERR)   // You're polling a descriptor that's already been closed
+            ) {
+                throw std::runtime_error("Socket failure on server-side");
+            }
+
+
+            if (orderEntryStatus & (
+                POLLIN | // Socket ready for reading
+                POLLHUP   // Peer closed its connection, read out the remaining bytes
+                )){
+                streamStates[ORDER_ENTRY_SOCKET_INT] = orderEntryByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
+                }
+            else if (
+                orderEntryStatus & (POLLNVAL | POLLERR)   // You're polling a descriptor that's already been closed
+            ) {
+                throw std::runtime_error("Socket failure on server-side");
+            }
+
+            if (
+                std::find(
+                    streamStates.begin(),
+                    streamStates.end(),
+                    StreamStatus::Completed) != streamStates.end()) {
+                // if either stream ends, close both sockets and exit
+                marketDataSocket = std::move(Socket{});
+                orderEntrySocket = std::move(Socket{});
                 break;
             }
 
-            // if (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN) {
-            //
-            // }
         }
     }
 
 public:
-    void run(std::stop_token stopToken) {
+    void run(std::stop_token stopToken, std::latch& serverClientLatch) {
         // Sockets responsible for establishing connections
         Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
+        serverClientLatch.count_down();
         Socket orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
+        serverClientLatch.count_down();
 
         establishServerClientConnections(marketDataListenerSocket, orderEntryListenerSocket);
         processIncomingMessages(std::move(stopToken));
 
-        // Process incoming quotes and trades
-
-        // TCPByteStream orderEntryByteStream{orderEntrySocket};
-        // ByteStreamHandler orderEntryByteStreamHandler(&orderEntryByteStream);
-        //
-        // std::jthread orderEntryByteStreamThread(
-        //     &ByteStreamHandler::start,
-        //     &orderEntryByteStreamHandler,
-        //     [](const Message& message)->void {
-        //         std::clog << std::get<Trade>(message).symbol << '\n';
-        //         std::clog << "Successfully recieved message from orderEntry client" << '\n';
-        //         std::clog << '\n';
-        //     }
-        // );
     }
 };
 #endif //SLIPSTREAM_SERVER_H

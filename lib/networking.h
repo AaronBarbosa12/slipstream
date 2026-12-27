@@ -52,10 +52,11 @@ public:
   Socket(const Socket&) = delete;
   Socket& operator=(const Socket&) = delete;
 
+  // Move constructor
   Socket(Socket&& other) noexcept{
     socket_fd = std::exchange(other.socket_fd, -1);
   }
-
+  //Move assignment
   Socket& operator=(Socket&& other) noexcept{
     if (this != &other) {
       if (this->socket_fd != -1) {

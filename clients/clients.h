@@ -44,6 +44,41 @@
   return clientSocket;
 }
 
+inline void sendMessageBuffer(const Socket& socket, std::span<const std::byte> messageBuffer) {
+  /*
+   * Send until the entire MessageBuffer has been processed
+   */
+  while (!messageBuffer.empty()) {
+    const ssize_t bytesSent = send(
+        socket.get(), // Connected socket's file descriptor
+        messageBuffer.data(), // Pointer to the bytes we want to send
+        messageBuffer.size(),  // Number of bytes to send (for a byte span)
+        MSG_NOSIGNAL
+        //  ^ Prevents the OS from raising a SIGPIPE signal (which crashes the
+        //  program by default) if the remote peer has closed the connection. Instead, send() safely returns -1 and sets errno to EPIPE
+    );
+
+    if (bytesSent == -1) {
+      if (errno == EINTR) {
+        continue; // interrupted system call, retry
+      }
+      throwSocketError("Failed to send message buffer");
+    }
+
+    /*
+     * Not a big deal if we receive nothing on the server side,
+     * since clients are probably just preparing messages
+     *
+     * Something has gone wrong though if we make it this far, yet nothing is sent
+     */
+    if (bytesSent == 0) {
+      throwSocketError("No bytes sent from MessageBuffer");
+    }
+
+    messageBuffer = messageBuffer.subspan(static_cast<size_t>(bytesSent));
+  }
+}
+
 class MarketDataClient {
   private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
@@ -52,12 +87,7 @@ class MarketDataClient {
     // fixed size buffer to write Quote objects into before they get sent over the connection
     std::array<std::byte, frameSize> quoteBuffer{};
     std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
-      ssize_t bytesSent = send(
-          marketDataSocket.get(), // Connected socket's file descriptor
-          messageBuffer.data(), // Pointer to the bytes we want to send
-          messageBuffer.size(),  // Number of bytes to send (for a byte span)
-          0                       // Default behavior
-      );
+      sendMessageBuffer(marketDataSocket, messageBuffer);
     };
 
   public:
@@ -79,13 +109,8 @@ class OrderEntryClient {
     // Fixed-size buffer for encoding outgoing trade frames.
     std::array<std::byte, frameSize> tradeBuffer{};
     std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
-      ssize_t bytesSent = send(
-          orderEntrySocket.get(), // Connected socket's file descriptor
-          messageBuffer.data(), // Pointer to the bytes we want to send
-          messageBuffer.size(),  // Number of bytes to send (for a byte span)
-          0                       // Default behavior
-      );
-  };
+        sendMessageBuffer(orderEntrySocket, messageBuffer);
+    };
   public:
     explicit OrderEntryClient() = default;
     explicit OrderEntryClient(std::function<void(std::span<const std::byte>)> callback);

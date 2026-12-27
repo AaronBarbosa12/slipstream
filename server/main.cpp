@@ -4,6 +4,7 @@
 #include "config.h"
 #include <CLI/CLI.hpp>
 #include <iostream>
+#include <latch>
 #include <thread>
 
 #include "config.h"
@@ -55,11 +56,13 @@ int main(int argc, char* argv[]) {
     // std::cout << "Trading symbol: " << config.symbol << '\n';
     // std::cout << "Market data port: " << config.mdPort << '\n';
     // std::cout << "Order entry port: " << config.oePort << '\n';
+    std::latch serverListeningForConnections{2}; //thread-safe, no mutex need needed
     SlipstreamServer server;
     std::jthread serverThread(
-        &SlipstreamServer::run, &server
+        &SlipstreamServer::run, &server, std::ref(serverListeningForConnections)
     );
 
+    serverListeningForConnections.wait();
     MarketDataClient marketDataClient{};
     marketDataClient.connect();
 
@@ -71,6 +74,7 @@ int main(int argc, char* argv[]) {
     std::jthread clientThread(
          &TradeQuoteEmitter::run, &emitter
     );
+    serverThread.join();
     clientThread.join();
 
     return 0;
