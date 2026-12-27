@@ -16,12 +16,102 @@ constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
 constexpr size_t MAX_BYTES_TO_PROCESS = 1024;
 
+inline int64_t computeVwap(const Quote& quote){
+    const __int128_t weightedBid =
+        static_cast<__int128_t>(quote.bid_px) * quote.bid_qty;
+
+    const __int128_t weightedAsk =
+        static_cast<__int128_t>(quote.ask_px) * quote.ask_qty;
+
+    const uint64_t totalVolume =
+        static_cast<uint64_t>(quote.bid_qty) + quote.ask_qty;
+
+    if (totalVolume == 0) {
+        throw std::invalid_argument("Cannot calculate VWAP with zero volume");
+    }
+
+    return static_cast<int64_t>(
+        (weightedBid + weightedAsk) / totalVolume
+    );;
+}
+class VWAPWindow {
+private:
+    using Nanoseconds = std::chrono::duration<uint64_t, std::ratio<1, 1'000'000'000>>;
+    using TimePoint = std::chrono::time_point<std::chrono::steady_clock>;
+    std::deque<std::pair<int64_t, uint64_t>> window; // vwap, ts_ns (since unix epoch)
+    Nanoseconds vwapWindowNs{};
+
+    // Vwap calculation
+    __int128 runningVwapSum{}; // accumulator
+
+public:
+    explicit VWAPWindow (const uint64_t vwapWindowMs):vwapWindowNs(1000*vwapWindowMs){}
+
+    void push(const Quote& quote) {
+        const auto vwap = computeVwap(quote);
+        window.push_back({vwap, quote.ts_ns});
+        runningVwapSum += vwap;
+        evict();
+    }
+
+    void evict() {
+        while (!window.empty() &&
+            ((window.back().second - window.front().second) > vwapWindowNs)
+            ) {
+            const auto [currentVwap, currentTimeStamp] = window.front();
+            runningVwapSum -= currentVwap;
+            window.pop_front();
+        }
+    }
+
+    [[nodiscard]] int64_t computeRollingVwap() const {
+        if (window.empty()) {
+            throw std::invalid_argument("Cannot compute rolling VWAP with empty list");
+        }
+        return runningVwapSum/window.size();
+    }
+};
+
+class L1Book {
+    /*
+     *the highest CURRENT buy price (best bid) and lowest CURRENT sell price (best ask)
+     *for a financial asset, along with their available quantities and the most recent trade
+     *
+     *A buy price of 0 means no buyers (therefore we can't sell). likewise with quotes - no sellers (we cannot buy)
+     */
+private:
+    uint32_t bid_qty{};
+    int64_t bid_px{}; // Fixed point X 10,000
+
+    uint32_t ask_qty{};
+    int64_t ask_px{}; // Fixed point X 10,000
+
+public:
+    [[nodiscard]] bool hasBid() const {
+        return bid_qty > 0;
+    }
+
+    [[nodiscard]] bool hasAsk() const {
+        return ask_qty > 0;
+    }
+
+    void update(const Quote& quote) noexcept {
+        bid_qty = quote.bid_qty;
+        bid_px = quote.bid_px;
+
+        ask_qty = quote.ask_qty;
+        ask_px = quote.ask_px;
+    }
+};
+
 class SlipstreamServer {
 private:
     // Sockets responsible for exchanging actual data
     Socket marketDataSocket;
     Socket orderEntrySocket;
     pollfd listeningSockets[2]{};
+    L1Book l1;
+    VWAPWindow vwapWindow;
 
     [[nodiscard]] static Socket createListeningSocket(std::string_view host, uint16_t port) {
         /*
@@ -121,7 +211,7 @@ private:
         return Socket(clientSocket);
     }
 
-     void establishServerClientConnections(const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
+    void establishServerClientConnections(const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
         listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
         listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
@@ -171,16 +261,18 @@ private:
         TCPByteStream marketDataByteStream{marketDataSocket};
         ByteStreamHandler marketDataByteStreamHandler(
             &marketDataByteStream,
-            [](const Message& message)->void {
+            [this](const Message& message)->void {
             std::clog << std::get<Quote>(message).symbol << '\n';
             std::clog << "Successfully received message from marketData client" << '\n';
             std::clog << '\n';
+            l1.update(std::get<Quote>(message));
+            vwapWindow.push( std::get<Quote>(message));
         });
 
         TCPByteStream orderEntryByteStream{orderEntrySocket};
         ByteStreamHandler orderEntryByteStreamHandler(
             &orderEntryByteStream,
-            [](const Message& message)->void {
+            [this](const Message& message)->void {
             std::clog << std::get<Trade>(message).symbol << '\n';
             std::clog << "Successfully received message from orderEntry client" << '\n';
             std::clog << '\n';
@@ -249,6 +341,8 @@ private:
     }
 
 public:
+    explicit SlipstreamServer(const uint64_t vwapWindowMs): vwapWindow(VWAPWindow(vwapWindowMs)) {}
+
     void run(std::stop_token stopToken, std::latch& serverClientLatch) {
         // Sockets responsible for establishing connections
         Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);

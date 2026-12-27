@@ -51,13 +51,13 @@ int main(int argc, char* argv[]) {
     //     ->check(CLI::IsMember({"tcp"}))
     //     ->required();
 
-    // CLI11_PARSE(app, argc, argv);
+    CLI11_PARSE(app, argc, argv);
     //
     // std::cout << "Trading symbol: " << config.symbol << '\n';
     // std::cout << "Market data port: " << config.mdPort << '\n';
     // std::cout << "Order entry port: " << config.oePort << '\n';
     std::latch serverListeningForConnections{2}; //thread-safe, no mutex need needed
-    SlipstreamServer server;
+    SlipstreamServer server(config.vwapWindowMs);
     std::jthread serverThread(
         &SlipstreamServer::run, &server, std::ref(serverListeningForConnections)
     );
