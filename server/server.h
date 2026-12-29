@@ -9,12 +9,28 @@
 #include "../lib/networking.h"
 #include <iostream>
 #include <latch>
+#include <limits>
 #include <poll.h>
+#include <stdexcept>
 #include <thread>
 
 constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
 constexpr size_t MAX_BYTES_TO_PROCESS = 1024;
+
+[[nodiscard]] constexpr bool isOutsideInt64Range(__int128_t value) noexcept {
+    constexpr __int128_t minInt64 = std::numeric_limits<int64_t>::min();
+    constexpr __int128_t maxInt64 = std::numeric_limits<int64_t>::max();
+
+    return value < minInt64 || value > maxInt64;
+}
+
+[[nodiscard]] inline int64_t checkedVwapToInt64(__int128_t value) {
+    if (isOutsideInt64Range(value)) {
+        throw std::invalid_argument("Cannot calculate VWAP with overflow");
+    }
+    return static_cast<int64_t>(value);
+}
 
 inline int64_t computeVwap(const Quote& quote){
     const __int128_t weightedBid =
@@ -30,9 +46,8 @@ inline int64_t computeVwap(const Quote& quote){
         throw std::invalid_argument("Cannot calculate VWAP with zero volume");
     }
 
-    return static_cast<int64_t>(
-        (weightedBid + weightedAsk) / totalVolume
-    );;
+    const __int128_t result = (weightedBid + weightedAsk) / totalVolume;
+    return checkedVwapToInt64(result);
 }
 class VWAPWindow {
 private:
@@ -45,14 +60,28 @@ private:
 public:
     explicit VWAPWindow (const uint64_t vwapWindowMs):vwapWindowNs(1'000'000 * vwapWindowMs){}
 
+    [[nodiscard]] std::size_t getSize() const {
+        return window.size();
+    }
+
     void push(const Quote& quote) {
-        const auto vwap = computeVwap(quote);
+        if (!window.empty() && quote.ts_ns <= window.back().second) {
+            throw std::logic_error("Invalid quote - old timestamp");
+        }
+        const int64_t vwap = computeVwap(quote);
         window.push_back({vwap, quote.ts_ns});
         runningVwapSum += vwap;
         update(quote.ts_ns);
     }
 
-    void update(const uint64_t currentTime) {
+    void update(const uint64_t currentTime){
+        if (!window.empty() && currentTime < window.back().second) {
+            // Note that we use < instead of <= here
+            // since we're not adding anything to the queue at this
+            // point, we need not worry about duplicates
+            throw std::logic_error("Stale timestamp provided to update()");
+        }
+
         while (!window.empty() && (currentTime > window.front().second) && (currentTime - window.front().second > vwapWindowNs)) {
             const auto [currentVwap, currentTimeStamp] = window.front();
             runningVwapSum -= currentVwap;
@@ -60,11 +89,12 @@ public:
         }
     }
 
-    [[nodiscard]] std::optional<int> computeRollingVwap() const {
+    [[nodiscard]] std::optional<int64_t> computeRollingVwap() const {
         if (window.empty()) {
             return std::nullopt;
         }
-        return runningVwapSum/window.size();
+        const __int128_t result = runningVwapSum / window.size();
+        return checkedVwapToInt64(result);
     }
 };
 
