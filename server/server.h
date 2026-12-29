@@ -36,55 +36,49 @@ inline int64_t computeVwap(const Quote& quote){
 }
 class VWAPWindow {
 private:
-    using Nanoseconds = std::chrono::duration<uint64_t, std::ratio<1, 1'000'000'000>>;
-    using TimePoint = std::chrono::time_point<std::chrono::steady_clock>;
     std::deque<std::pair<int64_t, uint64_t>> window; // vwap, ts_ns (since unix epoch)
-    Nanoseconds vwapWindowNs{};
+    uint64_t vwapWindowNs{};
 
     // Vwap calculation
     __int128 runningVwapSum{}; // accumulator
 
 public:
-    explicit VWAPWindow (const uint64_t vwapWindowMs):vwapWindowNs(1000*vwapWindowMs){}
+    explicit VWAPWindow (const uint64_t vwapWindowMs):vwapWindowNs(1'000'000 * vwapWindowMs){}
 
     void push(const Quote& quote) {
         const auto vwap = computeVwap(quote);
         window.push_back({vwap, quote.ts_ns});
         runningVwapSum += vwap;
-        evict();
+        update(quote.ts_ns);
     }
 
-    void evict() {
-        while (!window.empty() &&
-            ((window.back().second - window.front().second) > vwapWindowNs)
-            ) {
+    void update(const uint64_t currentTime) {
+        while (!window.empty() && (currentTime > window.front().second) && (currentTime - window.front().second > vwapWindowNs)) {
             const auto [currentVwap, currentTimeStamp] = window.front();
             runningVwapSum -= currentVwap;
             window.pop_front();
         }
     }
 
-    [[nodiscard]] int64_t computeRollingVwap() const {
+    [[nodiscard]] std::optional<int> computeRollingVwap() const {
         if (window.empty()) {
-            throw std::invalid_argument("Cannot compute rolling VWAP with empty list");
+            return std::nullopt;
         }
         return runningVwapSum/window.size();
     }
 };
 
 class L1Book {
-    /*
-     *the highest CURRENT buy price (best bid) and lowest CURRENT sell price (best ask)
-     *for a financial asset, along with their available quantities and the most recent trade
-     *
-     *A buy price of 0 means no buyers (therefore we can't sell). likewise with quotes - no sellers (we cannot buy)
-     */
+    // Each quote replaces both sides of the book. A zero quantity clears
+    // that side, while a zero price is valid.
 private:
     uint32_t bid_qty{};
     int64_t bid_px{}; // Fixed point X 10,000
 
     uint32_t ask_qty{};
     int64_t ask_px{}; // Fixed point X 10,000
+
+    uint64_t lastUpdateTimeNs{}; //time since Unix epoch
 
 public:
     [[nodiscard]] bool hasBid() const {
@@ -95,12 +89,21 @@ public:
         return ask_qty > 0;
     }
 
-    void update(const Quote& quote) noexcept {
+    [[nodiscard]] int64_t bidPrice() const noexcept { return bid_px; }
+    [[nodiscard]] uint32_t bidQuantity() const noexcept { return bid_qty; }
+    [[nodiscard]] int64_t askPrice() const noexcept { return ask_px; }
+    [[nodiscard]] uint32_t askQuantity() const noexcept { return ask_qty; }
+
+    void update(const Quote& quote) {
+        if (quote.ts_ns < lastUpdateTimeNs) {
+            throw std::logic_error("Invalid quote - old timestamp");
+        }
         bid_qty = quote.bid_qty;
         bid_px = quote.bid_px;
 
         ask_qty = quote.ask_qty;
         ask_px = quote.ask_px;
+        lastUpdateTimeNs = quote.ts_ns;
     }
 };
 
@@ -265,6 +268,8 @@ private:
             std::clog << std::get<Quote>(message).symbol << '\n';
             std::clog << "Successfully received message from marketData client" << '\n';
             std::clog << '\n';
+
+            //Update server state
             l1.update(std::get<Quote>(message));
             vwapWindow.push( std::get<Quote>(message));
         });
@@ -276,6 +281,9 @@ private:
             std::clog << std::get<Trade>(message).symbol << '\n';
             std::clog << "Successfully received message from orderEntry client" << '\n';
             std::clog << '\n';
+
+            // Update the vwap window - we needn't wait for more quotes to come in!
+            vwapWindow.update(std::get<Trade>(message).ts_ns);
         });
 
         std::array<StreamStatus, 2> streamStates = {StreamStatus::Active, StreamStatus::Active};

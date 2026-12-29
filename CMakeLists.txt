@@ -31,6 +31,8 @@ add_executable(codec_test
         tests/csv_reader_test.cpp
         tests/libslipstream_codec_test.cpp
         tests/networking_test.cpp
+        tests/l1_book_test.cpp
+        tests/vwap_test.cpp
 )
 target_link_libraries(codec_test PRIVATE slipstream_codec GTest::gtest_main)
 
