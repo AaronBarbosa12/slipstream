@@ -39,12 +39,13 @@ TEST(VWAPTest, TestProjectBriefExample) {
     EXPECT_EQ(window.computeRollingVwap(), 224'820);
 
     // At 20 seconds, a single push must evict all three earlier quotes.
-    const Quote quote4{"SYNTH1", 20'000'000'000, 250, 220'000, 400, 250'000};
+    Quote quote4{"SYNTH1", 20'000'000'000, 250, 220'000, 400, 250'000};
     window.push(quote4);
     EXPECT_EQ(window.computeRollingVwap(), 238'461);
     EXPECT_EQ(window.getSize(), 1);
 
-    // A duplicate timestamp should fail.
+    // An old timestamp should fail.
+    quote4.ts_ns -= 100;
     EXPECT_THROW(window.push(quote4), std::logic_error);
 
     // far in the future - window should be empty

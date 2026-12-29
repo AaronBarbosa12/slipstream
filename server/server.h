@@ -65,7 +65,7 @@ public:
     }
 
     void push(const Quote& quote) {
-        if (!window.empty() && quote.ts_ns <= window.back().second) {
+        if (!window.empty() && quote.ts_ns < window.back().second) {
             throw std::logic_error("Invalid quote - old timestamp");
         }
         const int64_t vwap = computeVwap(quote);
