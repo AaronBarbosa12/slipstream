@@ -5,6 +5,7 @@
 #include <thread>
 #include "../lib/networking.h"
 #include "../lib/csv_reader.h"
+#include <print>
 
 [[nodiscard]] inline Socket connectToServer(const std::string_view listenerHost, const uint16_t listenerPort) {
   Socket clientSocket{
@@ -97,6 +98,7 @@ class MarketDataClient {
     void sendQuote(const Quote& quote);
 
     void connect() {
+        std::println("MARKET_DATA_CLIENT: Requesting connection to server...");
         marketDataSocket = connectToServer(marketDataListenerHost, marketDataListenerPort);
     }
 };
@@ -124,22 +126,17 @@ class OrderEntryClient {
     void onSessionControl(const SessionControl& control);
 
     void connect() {
+      std::println("ORDER_ENTRY_CLIENT: Requesting connection to server...");
        orderEntrySocket = connectToServer(orderEntryListenerHost, orderEntryListenerPort);
     }
 };
 
-class TradeQuoteEmitter {
+class MessageClients {
   private:
-    CsvReader* csvReader;
-    MarketDataClient* marketDataClient;
-    OrderEntryClient* orderEntryClient;
+    std::string symbol;
 
   public:
-    explicit TradeQuoteEmitter(
-      CsvReader* reader,
-      MarketDataClient* marketDataClient,
-      OrderEntryClient* orderEntryClient);
-
+    explicit MessageClients(std::string_view symbol):symbol(symbol) {};
     void run(std::stop_token stopToken);
 };
 #endif // SLIPSTREAM_CLIENTS_H

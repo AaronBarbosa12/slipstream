@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <stdexcept>
 #include <thread>
+#include <print>
 
 constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
@@ -251,7 +252,7 @@ private:
         listeningSockets[ORDER_ENTRY_SOCKET_INT].fd = orderEntryListenerSocket.get();
         listeningSockets[ORDER_ENTRY_SOCKET_INT].events = POLLIN;
 
-        std::clog << "Attempting to connect to clients" << '\n';
+        std::clog << "Attempting to connect to clients..." << '\n';
         while (marketDataSocket.get() == -1 || orderEntrySocket.get() == -1) {
             const int result = poll(
                 listeningSockets, // Array of sockets we're monitoring
@@ -273,13 +274,13 @@ private:
             if (marketDataSocket.get() == -1 && (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)){
                 // Accept Market Data messages
                 marketDataSocket = createDataExchangeSocket(marketDataListenerSocket);
-                std::clog << "Successfully connected to MarketData Client" << '\n';
+                std::println("SERVER: Successfully connected to MarketData Client");
             }
 
             if (orderEntrySocket.get() == -1 && (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN)) {
                 // Accept order entry messages
                 orderEntrySocket = createDataExchangeSocket(orderEntryListenerSocket);
-                std::clog << "Successfully connected to OrderEntry Client" << '\n';
+                std::println("SERVER: Successfully connected to OrderEntry Client");
             }
         }
         // start listening to the newly establish sockets

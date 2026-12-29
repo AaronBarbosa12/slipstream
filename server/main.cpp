@@ -63,19 +63,13 @@ int main(int argc, char* argv[]) {
     );
 
     serverListeningForConnections.wait();
-    MarketDataClient marketDataClient{};
-    marketDataClient.connect();
 
-    OrderEntryClient orderEntryClient{};
-    orderEntryClient.connect();
-
-    CsvReader csvReader{config.symbol};
-    TradeQuoteEmitter emitter{&csvReader, &marketDataClient, &orderEntryClient};
+    MessageClients clients{config.symbol};
     std::jthread clientThread(
-         &TradeQuoteEmitter::run, &emitter
+         &MessageClients::run, &clients
     );
-    serverThread.join();
     clientThread.join();
+    serverThread.join();
 
     return 0;
 }

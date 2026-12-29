@@ -21,19 +21,23 @@ void OrderEntryClient::sendTrade(const Trade& trade) {
     callback(tradeBuffer);
 }
 
-TradeQuoteEmitter::TradeQuoteEmitter(CsvReader* reader, MarketDataClient* marketDataClient,
-                                     OrderEntryClient* orderEntryClient)
-    : csvReader(reader), marketDataClient(marketDataClient), orderEntryClient(orderEntryClient) {}
-
-void TradeQuoteEmitter::run(std::stop_token stopToken) {
+void MessageClients::run(std::stop_token stopToken) {
     using namespace std::chrono_literals;
     const std::chrono::time_point<std::chrono::steady_clock> startTime =
         std::chrono::steady_clock::now();
     std::optional<std::chrono::nanoseconds> timeStampFirstMessage{std::nullopt};
 
+    CsvReader csvReader{symbol};
+    MarketDataClient marketDataClient{};
+    marketDataClient.connect();
+
+    OrderEntryClient orderEntryClient{};
+    orderEntryClient.connect();
+
     while (!stopToken.stop_requested()) {
-        std::optional<Message> csvLine = this->csvReader->readNextRecord();
+        std::optional<Message> csvLine = csvReader.readNextRecord();
         if (!csvLine) {
+            std::println("MESSAGE_CLIENT: Reached end of file, stopping client thread...");
             break;
         }
 
@@ -64,9 +68,9 @@ void TradeQuoteEmitter::run(std::stop_token stopToken) {
         }
 
         if (std::holds_alternative<Quote>(messageValue)) {
-            marketDataClient->sendQuote(std::get<Quote>(messageValue));
+            marketDataClient.sendQuote(std::get<Quote>(messageValue));
         } else if (std::holds_alternative<Trade>(messageValue)) {
-            orderEntryClient->sendTrade(std::get<Trade>(messageValue));
+            orderEntryClient.sendTrade(std::get<Trade>(messageValue));
         } else {
             throw std::logic_error("Unknown message type");
         }
