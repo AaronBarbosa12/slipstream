@@ -137,13 +137,18 @@ using Message = std::variant<Quote, Trade, Heartbeat, SessionControl, NewOrder>;
 // See definitions in project docs
 constexpr std::size_t getMessageSize(uint8_t messageType) {
     switch (static_cast<FrameType>(messageType)) {
-        case FrameType::Quote:          return sizeof(Quote);
-        case FrameType::Trade:          return sizeof(Trade);
-        case FrameType::Heartbeat:      return sizeof(Heartbeat);
-        case FrameType::SessionControl: return sizeof(SessionControl);
-        case FrameType::NewOrder:       return sizeof(NewOrder);
-        default:
-            throw std::invalid_argument("Unsupported frame type");
+    case FrameType::Quote:
+        return sizeof(Quote);
+    case FrameType::Trade:
+        return sizeof(Trade);
+    case FrameType::Heartbeat:
+        return sizeof(Heartbeat);
+    case FrameType::SessionControl:
+        return sizeof(SessionControl);
+    case FrameType::NewOrder:
+        return sizeof(NewOrder);
+    default:
+        throw std::invalid_argument("Unsupported frame type");
     }
 }
 static_assert(sizeof(FrameHeader) == 4);

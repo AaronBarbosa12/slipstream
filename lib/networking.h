@@ -7,18 +7,18 @@
 #include "libslipstream_codec.h"
 
 #include <algorithm>
+#include <arpa/inet.h> // For networking operations
 #include <cerrno>
 #include <condition_variable>
 #include <mutex>
-#include <string>
-#include <system_error>
-#include <unistd.h>
 #include <optional>
 #include <random>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <unistd.h>
 #include <variant>
 #include <vector>
-#include <arpa/inet.h>// For networking operations
-#include <thread>
 
 constexpr static uint16_t HEADER_SIZE = sizeof(FrameHeader);
 
@@ -31,51 +31,49 @@ constexpr std::string_view orderEntryListenerHost = "127.0.0.1";
 constexpr uint16_t orderEntryListenerPort = 14300;
 
 [[noreturn]] inline void throwSocketError(std::string_view message) {
-  throw std::system_error(errno, std::generic_category(), std::string{message});
+    throw std::system_error(errno, std::generic_category(), std::string{message});
 }
 
-enum class StreamStatus {
-  Active,
-  Completed
-};
+enum class StreamStatus { Active, Completed };
 
 // RAII wrapper around socket class - for exception safety purposes
 // socket is automatically closed if bind(), accept(), or other such functions throw
 class Socket {
-private:
-  int socket_fd{-1};
-public:
-  Socket() = default;
-  explicit Socket(const int fd) : socket_fd(fd) {}
+  private:
+    int socket_fd{-1};
 
-  // No copying - double deletions would then be possible
-  Socket(const Socket&) = delete;
-  Socket& operator=(const Socket&) = delete;
+  public:
+    Socket() = default;
+    explicit Socket(const int fd) : socket_fd(fd) {}
 
-  // Move constructor
-  Socket(Socket&& other) noexcept{
-    socket_fd = std::exchange(other.socket_fd, -1);
-  }
-  //Move assignment
-  Socket& operator=(Socket&& other) noexcept{
-    if (this != &other) {
-      if (this->socket_fd != -1) {
-        close(this->socket_fd);
-      }
-      this->socket_fd = std::exchange(other.socket_fd, -1);
+    // No copying - double deletions would then be possible
+    Socket(const Socket&) = delete;
+    Socket& operator=(const Socket&) = delete;
+
+    // Move constructor
+    Socket(Socket&& other) noexcept {
+        socket_fd = std::exchange(other.socket_fd, -1);
     }
-    return *this;
-  }
-
-  ~Socket() {
-    if (socket_fd != -1) {
-      close(socket_fd);
+    // Move assignment
+    Socket& operator=(Socket&& other) noexcept {
+        if (this != &other) {
+            if (this->socket_fd != -1) {
+                close(this->socket_fd);
+            }
+            this->socket_fd = std::exchange(other.socket_fd, -1);
+        }
+        return *this;
     }
-  }
 
-   int get() const{
-    return socket_fd;
-  }
+    ~Socket() {
+        if (socket_fd != -1) {
+            close(socket_fd);
+        }
+    }
+
+    int get() const {
+        return socket_fd;
+    }
 };
 
 class IByteStream {
@@ -87,53 +85,51 @@ class IByteStream {
 size_t getMessageSize(const Message& message);
 
 class TCPByteStream : public IByteStream {
-private:
-  const Socket& socket;
+  private:
+    const Socket& socket;
 
-public:
-  explicit TCPByteStream(const Socket& socket) : socket(socket) {}
+  public:
+    explicit TCPByteStream(const Socket& socket) : socket(socket) {}
 
-  // Delete copy constructor and copy assignment
-  TCPByteStream(const TCPByteStream&) = delete;
-  TCPByteStream& operator=(const TCPByteStream&) = delete;
+    // Delete copy constructor and copy assignment
+    TCPByteStream(const TCPByteStream&) = delete;
+    TCPByteStream& operator=(const TCPByteStream&) = delete;
 
-  // Delete move constructor and move assignment
-  TCPByteStream(TCPByteStream&&) = delete;
-  TCPByteStream& operator=(TCPByteStream&&) = delete;
+    // Delete move constructor and move assignment
+    TCPByteStream(TCPByteStream&&) = delete;
+    TCPByteStream& operator=(TCPByteStream&&) = delete;
 
-  virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
-    if (maxLength == 0) return 0;
+    virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
+        if (maxLength == 0)
+            return 0;
 
-    const ssize_t bytesReceived = recv(
-        socket.get(), // Connected socket's file descriptor
-        bytePtr,            // Where to write the incoming bytes
-        maxLength,          // Maximum number of bytes to receive
-        MSG_DONTWAIT       // Non-blocking
-    );
-    if (bytesReceived == 0) {
-      /*
-       * the remote peer has performed an orderly shutdown
-       * (closed its side of the connection) and no more data will be sent
-       */
-      return std::nullopt;
+        const ssize_t bytesReceived = recv(socket.get(), // Connected socket's file descriptor
+                                           bytePtr,      // Where to write the incoming bytes
+                                           maxLength,    // Maximum number of bytes to receive
+                                           MSG_DONTWAIT  // Non-blocking
+        );
+        if (bytesReceived == 0) {
+            /*
+             * the remote peer has performed an orderly shutdown
+             * (closed its side of the connection) and no more data will be sent
+             */
+            return std::nullopt;
+        }
+
+        if (bytesReceived == -1) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                // nothing available right now
+                return 0;
+            } else if (errno == EINTR) {
+                // Interrupted system call
+                return 0;
+            } else {
+                // socket error
+                throwSocketError("Failed to receive data");
+            }
+        }
+        return static_cast<uint16_t>(bytesReceived); // we're sure it's not signed at this point
     }
-
-    if (bytesReceived == -1) {
-      if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        // nothing available right now
-        return 0;
-      }
-      else if (errno == EINTR) {
-        // Interrupted system call
-        return 0;
-      }
-      else {
-        // socket error
-        throwSocketError("Failed to receive data");
-      }
-    }
-    return static_cast<uint16_t>(bytesReceived); // we're sure it's not signed at this point
-  }
 };
 
 class ByteStreamSimulator : public IByteStream {
@@ -152,9 +148,8 @@ class ByteStreamSimulator : public IByteStream {
     ~ByteStreamSimulator() override = default;
 
     size_t getSize() const {
-      return byteStreamSize_;
+        return byteStreamSize_;
     };
-
 
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override;
 
@@ -174,16 +169,16 @@ class ByteStreamSimulator : public IByteStream {
 // Processes incoming stream of data in real time and
 // converts it to corresponding object
 struct BufferState {
-  // Allocate buffer to store incoming bytes
-  // As per the FrameHeader definition - the body length can be
-  // any number that fits in a uint16_t
-  constexpr static uint16_t bufferAllocationSize = std::numeric_limits<uint16_t>::max();
+    // Allocate buffer to store incoming bytes
+    // As per the FrameHeader definition - the body length can be
+    // any number that fits in a uint16_t
+    constexpr static uint16_t bufferAllocationSize = std::numeric_limits<uint16_t>::max();
 
-  std::unique_ptr<std::byte[]> bytes = std::make_unique<std::byte[]>(bufferAllocationSize);
+    std::unique_ptr<std::byte[]> bytes = std::make_unique<std::byte[]>(bufferAllocationSize);
 
-  uint16_t totalBufferedBytes = 0; // How many bytes have been read into the buffer so far
-  uint16_t messageSize{};          // Expected length of current message (not including header)
-  FrameHeader header;
+    uint16_t totalBufferedBytes = 0; // How many bytes have been read into the buffer so far
+    uint16_t messageSize{};          // Expected length of current message (not including header)
+    FrameHeader header;
 };
 
 class ByteStreamHandler {
@@ -195,7 +190,8 @@ class ByteStreamHandler {
     static Message decodeMessage(std::byte* bytesPtr, uint8_t messageType);
 
   public:
-    ByteStreamHandler(IByteStream* byteStreamProvider, const std::function<void(const Message&)> onMessage);
+    ByteStreamHandler(IByteStream* byteStreamProvider,
+                      const std::function<void(const Message&)> onMessage);
     StreamStatus processAvailableBytes(const size_t maxBytesToProcess);
 };
 

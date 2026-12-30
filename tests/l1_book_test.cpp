@@ -1,6 +1,6 @@
-#include <gtest/gtest.h>
-#include "message_examples.h"
 #include "../server/server.h"
+#include "message_examples.h"
+#include <gtest/gtest.h>
 
 TEST(L1Test, TestL1Book) {
     L1Book book;

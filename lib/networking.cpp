@@ -128,7 +128,8 @@ Message ByteStreamHandler::decodeMessage(std::byte* bytesPtr, uint8_t messageTyp
     }
 }
 
-ByteStreamHandler::ByteStreamHandler(IByteStream* byteStreamProvider, const std::function<void(const Message&)> onMessage)
+ByteStreamHandler::ByteStreamHandler(IByteStream* byteStreamProvider,
+                                     const std::function<void(const Message&)> onMessage)
     : _byteStreamProvider(byteStreamProvider), onMessage(onMessage) {}
 
 StreamStatus ByteStreamHandler::processAvailableBytes(std::size_t maxBytesToProcess) {
@@ -143,7 +144,8 @@ StreamStatus ByteStreamHandler::processAvailableBytes(std::size_t maxBytesToProc
 
     // keep running while we can still receive bytes OR there are unprocessed messages in the buffer
     while (byteBudget > 0 ||
-           (bufferState.messageSize > 0 && bufferState.totalBufferedBytes >= bufferState.messageSize + HEADER_SIZE)) {
+           (bufferState.messageSize > 0 &&
+            bufferState.totalBufferedBytes >= bufferState.messageSize + HEADER_SIZE)) {
         uint16_t numBytesToRead{};
         if (bufferState.totalBufferedBytes < HEADER_SIZE) {
             // ^ if true, we don't know the true messageSize yet (haven't received the full
@@ -153,18 +155,16 @@ StreamStatus ByteStreamHandler::processAvailableBytes(std::size_t maxBytesToProc
             // no need to read more until we're done parsing the current message(s)
             numBytesToRead = 0;
         } else {
-            numBytesToRead =
-                bufferState.messageSize -
-                (bufferState.totalBufferedBytes - HEADER_SIZE); // read out just enough to get the next message
+            numBytesToRead = bufferState.messageSize -
+                             (bufferState.totalBufferedBytes -
+                              HEADER_SIZE); // read out just enough to get the next message
         }
 
-        numBytesToRead = static_cast<uint16_t>(
-            std::min<std::size_t>(byteBudget, numBytesToRead)
-        );
+        numBytesToRead = static_cast<uint16_t>(std::min<std::size_t>(byteBudget, numBytesToRead));
 
         if (numBytesToRead > 0) {
-            std::optional<uint16_t> numBytesReceived =
-                _byteStreamProvider->GetData(bufferState.bytes.get() + bufferState.totalBufferedBytes, numBytesToRead);
+            std::optional<uint16_t> numBytesReceived = _byteStreamProvider->GetData(
+                bufferState.bytes.get() + bufferState.totalBufferedBytes, numBytesToRead);
 
             if (!numBytesReceived.has_value()) {
                 if (bufferState.totalBufferedBytes != 0) {
@@ -195,22 +195,25 @@ StreamStatus ByteStreamHandler::processAvailableBytes(std::size_t maxBytesToProc
             }
 
             bufferState.messageSize = bufferState.header.body_len;
-
         }
 
         /*
          * Step 2: Check whether the whole message has arrived.
          */
-        if (bufferState.messageSize != 0 && (bufferState.totalBufferedBytes - HEADER_SIZE) >= bufferState.messageSize) {
-            Message reconstructedMessage = decodeMessage(bufferState.bytes.get(), bufferState.header.msg_type);
+        if (bufferState.messageSize != 0 &&
+            (bufferState.totalBufferedBytes - HEADER_SIZE) >= bufferState.messageSize) {
+            Message reconstructedMessage =
+                decodeMessage(bufferState.bytes.get(), bufferState.header.msg_type);
             onMessage(reconstructedMessage);
 
             // Get ready to receive the next message
 
             // Move the next message to the start of the buffer
-            std::memmove(bufferState.bytes.get(),  // Destination
-                         bufferState.bytes.get() + (HEADER_SIZE + bufferState.messageSize),       // Source
-                         bufferState.totalBufferedBytes - (bufferState.messageSize + HEADER_SIZE) // Amount to move
+            std::memmove(
+                bufferState.bytes.get(),                                           // Destination
+                bufferState.bytes.get() + (HEADER_SIZE + bufferState.messageSize), // Source
+                bufferState.totalBufferedBytes -
+                    (bufferState.messageSize + HEADER_SIZE) // Amount to move
             );
             bufferState.totalBufferedBytes -= (bufferState.messageSize + HEADER_SIZE);
             if (bufferState.totalBufferedBytes >= HEADER_SIZE) {

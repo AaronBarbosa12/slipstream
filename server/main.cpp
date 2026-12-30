@@ -7,10 +7,10 @@
 #include <latch>
 #include <thread>
 
+#include "../clients/clients.h"
+#include "../lib/networking.h"
 #include "config.h"
 #include "server.h"
-#include "../lib/networking.h"
-#include "../clients/clients.h"
 
 int main(int argc, char* argv[]) {
     CLI::App app{"Slipstream Trading Server"};
@@ -18,8 +18,8 @@ int main(int argc, char* argv[]) {
     Config config{};
 
     app.add_option("--symbol",
-        config.symbol, // target where the parsed value is stored
-        "Instrument to trade")
+                   config.symbol, // target where the parsed value is stored
+                   "Instrument to trade")
         ->required();
 
     // app.add_option("--max-quantity", config.maxQuantity)
@@ -28,8 +28,7 @@ int main(int argc, char* argv[]) {
     // app.add_option("--participation-cap", config.participationCap)
     //     ->required();
     //
-    app.add_option("--vwap-window-ms", config.vwapWindowMs)
-        ->required();
+    app.add_option("--vwap-window-ms", config.vwapWindowMs)->required();
 
     // app.add_option("--band-bps", config.bandBps)
     //     ->required();
@@ -54,27 +53,26 @@ int main(int argc, char* argv[]) {
 
     CLI11_PARSE(app, argc, argv);
 
-    std::latch serverListeningForConnections{2}; //thread-safe, no mutex need needed
+    std::latch serverListeningForConnections{2}; // thread-safe, no mutex need needed
     SlipstreamServer server(config.vwapWindowMs);
-    std::jthread serverThread(
-        &SlipstreamServer::run, &server, std::ref(serverListeningForConnections)
-    );
+    std::jthread serverThread(&SlipstreamServer::run, &server,
+                              std::ref(serverListeningForConnections));
 
     serverListeningForConnections.wait();
 
     {
         // TCPTransportStrategy owns the client sockets - want to make sure they
         // also get deleted when the clients disconnect. Hence the nested scope here
-        TCPTransportStrategy<Quote> marketDataTransportStrategy{marketDataListenerHost, marketDataListenerPort};
-        TCPTransportStrategy<Trade> orderEntryTransportStrategy{orderEntryListenerHost, orderEntryListenerPort};
+        TCPTransportStrategy<Quote> marketDataTransportStrategy{marketDataListenerHost,
+                                                                marketDataListenerPort};
+        TCPTransportStrategy<Trade> orderEntryTransportStrategy{orderEntryListenerHost,
+                                                                orderEntryListenerPort};
         MessageClients clients{
             config.symbol,
             marketDataTransportStrategy,
             orderEntryTransportStrategy,
         };
-        std::jthread clientThread(
-             &MessageClients::run, &clients
-        );
+        std::jthread clientThread(&MessageClients::run, &clients);
         clientThread.join();
     }
     serverThread.join();

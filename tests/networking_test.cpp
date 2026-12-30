@@ -21,17 +21,15 @@ TEST(NetworkTest, TestByteStreamSimulator) {
     records.emplace_back(HeartbeatExamples::sampleHeartbeat);
     records.emplace_back(SessionControlExamples::sampleSessionControl);
 
-
     std::vector<Message> received;
 
     ByteStreamSimulator byteStreamSimulator(records, {}); // randomly generate some package sizes
     ByteStreamHandler byteStreamHandler(
-        &byteStreamSimulator,
-        [&received](const Message& msg) { received.push_back(msg); }
-        );
+        &byteStreamSimulator, [&received](const Message& msg) { received.push_back(msg); });
 
     const std::size_t totalSize = byteStreamSimulator.getSize();
-    while (byteStreamHandler.processAvailableBytes(totalSize/ 2) != StreamStatus::Completed) {}
+    while (byteStreamHandler.processAvailableBytes(totalSize / 2) != StreamStatus::Completed) {
+    }
     EXPECT_EQ(received, records);
 }
 namespace {
@@ -40,10 +38,12 @@ void expectReconstructedMessages(const std::vector<Message>& messages,
     std::vector<Message> received;
 
     ByteStreamSimulator byteStreamSimulator(messages, packetSizes);
-    ByteStreamHandler byteStreamHandler(&byteStreamSimulator, [&received](const Message& msg) { received.push_back(msg); });
+    ByteStreamHandler byteStreamHandler(
+        &byteStreamSimulator, [&received](const Message& msg) { received.push_back(msg); });
 
     const std::size_t totalSize = byteStreamSimulator.getSize();
-    while (byteStreamHandler.processAvailableBytes(totalSize) != StreamStatus::Completed) {}
+    while (byteStreamHandler.processAvailableBytes(totalSize) != StreamStatus::Completed) {
+    }
 
     // Verify that every message was reconstructed correctly,
     // in the original order, without duplicates or omissions.
@@ -98,33 +98,32 @@ TEST(NetworkTest, IncompleteFrameAtEOF) {
     );
 
     bool messageReceived = false;
-    ByteStreamHandler handler(
-        &simulator,
-        [&messageReceived](const Message&) { messageReceived = true; }
-    );
+    ByteStreamHandler handler(&simulator,
+                              [&messageReceived](const Message&) { messageReceived = true; });
 
-    auto run = [&handler, &simulator]()->void {
+    auto run = [&handler, &simulator]() -> void {
         const auto byteStreamSize = simulator.getSize();
-        while (handler.processAvailableBytes(byteStreamSize/3) != StreamStatus::Completed) {}
+        while (handler.processAvailableBytes(byteStreamSize / 3) != StreamStatus::Completed) {
+        }
     };
     EXPECT_THROW(run(), std::runtime_error);
     EXPECT_FALSE(messageReceived);
 }
 
-class TimingTestTransportStrategy :public IMessageTransportStrategy{
-private:
+class TimingTestTransportStrategy : public IMessageTransportStrategy {
+  private:
     std::stop_source& stopSource;
     std::vector<std::chrono::steady_clock::time_point>& arrivalTimes;
     std::vector<std::chrono::nanoseconds>& expectedFlightTimes;
 
-public:
-    TimingTestTransportStrategy(
-        std::stop_source& stopSource,
-        std::vector<std::chrono::steady_clock::time_point>& arrivalTimes,
-        std::vector<std::chrono::nanoseconds>& expectedFlightTimes
-    ): stopSource{stopSource}, arrivalTimes(arrivalTimes), expectedFlightTimes(expectedFlightTimes){}
+  public:
+    TimingTestTransportStrategy(std::stop_source& stopSource,
+                                std::vector<std::chrono::steady_clock::time_point>& arrivalTimes,
+                                std::vector<std::chrono::nanoseconds>& expectedFlightTimes)
+        : stopSource{stopSource}, arrivalTimes(arrivalTimes),
+          expectedFlightTimes(expectedFlightTimes) {}
 
-    virtual void send(const Message& message) {
+    virtual void send(const Message& message) override {
         arrivalTimes.push_back(std::chrono::steady_clock::now());
 
         // Stop replay after receiving all expected messages.
@@ -155,17 +154,17 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     // Calculate the expected elapsed time relative to the first message.
     std::ranges::transform(
         expectedFlightTimes, expectedFlightTimes.begin(),
-        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; }
-    );
+        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; });
 
     // Perform the actual timing experiment
     std::vector<Clock::time_point> arrivalTimes;
     std::stop_source stopSource;
 
-    TimingTestTransportStrategy marketDataTransportStrategy{stopSource, arrivalTimes, expectedFlightTimes};
-    TimingTestTransportStrategy orderEntryTransportStrategy{stopSource, arrivalTimes, expectedFlightTimes};
-
-    MessageClients clients{symbol,marketDataTransportStrategy,orderEntryTransportStrategy};
+    TimingTestTransportStrategy marketDataTransportStrategy{stopSource, arrivalTimes,
+                                                            expectedFlightTimes};
+    TimingTestTransportStrategy orderEntryTransportStrategy{stopSource, arrivalTimes,
+                                                            expectedFlightTimes};
+    MessageClients clients{symbol, marketDataTransportStrategy, orderEntryTransportStrategy};
     clients.run(stopSource.get_token());
 
     ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());

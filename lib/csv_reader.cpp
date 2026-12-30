@@ -17,7 +17,7 @@ constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
 // CSV only provides a time of day.
 // Assume all events occurred starting on Jan 1st 2026
-//TODO: INCORRECT IMPLEMENTATION - convert to unix time!!
+// TODO: INCORRECT IMPLEMENTATION - convert to unix time!!
 const std::chrono::sys_days TRADE_STARTING_DATE = {std::chrono::year{2026} / std::chrono::January /
                                                    1};
 void validateStreamExtraction(std::istream& stream, std::string_view field,
@@ -189,7 +189,7 @@ Message parseCSVRow(std::string_view line) {
     }
 }
 
-CsvReader::CsvReader(std::string_view symbol): symbol(symbol) {
+CsvReader::CsvReader(std::string_view symbol) : symbol(symbol) {
     // Open the file in read only mode
     fileDescriptor = open(CSV_PATH, O_RDONLY);
 
@@ -293,5 +293,5 @@ std::optional<Message> CsvReader::readNextRecord() {
         if (csvFieldCursor.next() == symbol) {
             return parseCSVRow(line);
         }
-    }while (true);
+    } while (true);
 }

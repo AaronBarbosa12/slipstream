@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 #include <limits>
 
-#include "../server/server.h"
 #include "../lib/csv_reader.h"
+#include "../server/server.h"
 
 TEST(VWAPTest, IsOutsideInt64Range) {
     // Widen before adding or subtracting 1 so the test itself cannot overflow.

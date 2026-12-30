@@ -1,19 +1,19 @@
 #ifndef SLIPSTREAM_SERVER_H
 #define SLIPSTREAM_SERVER_H
 
-#include <condition_variable>
-#include <system_error>
-#include <unistd.h>
-#include <utility>
-#include <arpa/inet.h>// For networking operations
 #include "../lib/networking.h"
+#include <arpa/inet.h> // For networking operations
+#include <condition_variable>
 #include <iostream>
 #include <latch>
 #include <limits>
 #include <poll.h>
-#include <stdexcept>
-#include <thread>
 #include <print>
+#include <stdexcept>
+#include <system_error>
+#include <thread>
+#include <unistd.h>
+#include <utility>
 
 constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
@@ -33,15 +33,12 @@ constexpr size_t MAX_BYTES_TO_PROCESS = 1024;
     return static_cast<int64_t>(value);
 }
 
-inline int64_t computeVwap(const Quote& quote){
-    const __int128_t weightedBid =
-        static_cast<__int128_t>(quote.bid_px) * quote.bid_qty;
+inline int64_t computeVwap(const Quote& quote) {
+    const __int128_t weightedBid = static_cast<__int128_t>(quote.bid_px) * quote.bid_qty;
 
-    const __int128_t weightedAsk =
-        static_cast<__int128_t>(quote.ask_px) * quote.ask_qty;
+    const __int128_t weightedAsk = static_cast<__int128_t>(quote.ask_px) * quote.ask_qty;
 
-    const uint64_t totalVolume =
-        static_cast<uint64_t>(quote.bid_qty) + quote.ask_qty;
+    const uint64_t totalVolume = static_cast<uint64_t>(quote.bid_qty) + quote.ask_qty;
 
     if (totalVolume == 0) {
         throw std::invalid_argument("Cannot calculate VWAP with zero volume");
@@ -51,15 +48,15 @@ inline int64_t computeVwap(const Quote& quote){
     return checkedVwapToInt64(result);
 }
 class VWAPWindow {
-private:
+  private:
     std::deque<std::pair<int64_t, uint64_t>> window; // vwap, ts_ns (since unix epoch)
     uint64_t vwapWindowNs{};
 
     // Vwap calculation
     __int128 runningVwapSum{}; // accumulator
 
-public:
-    explicit VWAPWindow (const uint64_t vwapWindowMs):vwapWindowNs(1'000'000 * vwapWindowMs){}
+  public:
+    explicit VWAPWindow(const uint64_t vwapWindowMs) : vwapWindowNs(1'000'000 * vwapWindowMs) {}
 
     [[nodiscard]] std::size_t getSize() const {
         return window.size();
@@ -75,7 +72,7 @@ public:
         update(quote.ts_ns);
     }
 
-    void update(const uint64_t currentTime){
+    void update(const uint64_t currentTime) {
         if (!window.empty() && currentTime < window.back().second) {
             // Note that we use < instead of <= here
             // since we're not adding anything to the queue at this
@@ -83,7 +80,8 @@ public:
             throw std::logic_error("Stale timestamp provided to update()");
         }
 
-        while (!window.empty() && (currentTime > window.front().second) && (currentTime - window.front().second > vwapWindowNs)) {
+        while (!window.empty() && (currentTime > window.front().second) &&
+               (currentTime - window.front().second > vwapWindowNs)) {
             const auto [currentVwap, currentTimeStamp] = window.front();
             runningVwapSum -= currentVwap;
             window.pop_front();
@@ -102,16 +100,16 @@ public:
 class L1Book {
     // Each quote replaces both sides of the book. A zero quantity clears
     // that side, while a zero price is valid.
-private:
+  private:
     uint32_t bid_qty{};
     int64_t bid_px{}; // Fixed point X 10,000
 
     uint32_t ask_qty{};
     int64_t ask_px{}; // Fixed point X 10,000
 
-    uint64_t lastUpdateTimeNs{}; //time since Unix epoch
+    uint64_t lastUpdateTimeNs{}; // time since Unix epoch
 
-public:
+  public:
     [[nodiscard]] bool hasBid() const {
         return bid_qty > 0;
     }
@@ -120,10 +118,18 @@ public:
         return ask_qty > 0;
     }
 
-    [[nodiscard]] int64_t bidPrice() const noexcept { return bid_px; }
-    [[nodiscard]] uint32_t bidQuantity() const noexcept { return bid_qty; }
-    [[nodiscard]] int64_t askPrice() const noexcept { return ask_px; }
-    [[nodiscard]] uint32_t askQuantity() const noexcept { return ask_qty; }
+    [[nodiscard]] int64_t bidPrice() const noexcept {
+        return bid_px;
+    }
+    [[nodiscard]] uint32_t bidQuantity() const noexcept {
+        return bid_qty;
+    }
+    [[nodiscard]] int64_t askPrice() const noexcept {
+        return ask_px;
+    }
+    [[nodiscard]] uint32_t askQuantity() const noexcept {
+        return ask_qty;
+    }
 
     void update(const Quote& quote) {
         if (quote.ts_ns < lastUpdateTimeNs) {
@@ -139,7 +145,7 @@ public:
 };
 
 class SlipstreamServer {
-private:
+  private:
     // Sockets responsible for exchanging actual data
     Socket marketDataSocket;
     Socket orderEntrySocket;
@@ -161,13 +167,11 @@ private:
          * Note: A socket can exist without an established connection. A connection (which
          * we will establish later) - allows us to exchange actual data
          */
-        Socket listeningSocket(
-            socket(
-                AF_INET, //address family - we'll uniquely identify endpoints using (ipv4 + port #)
-                SOCK_STREAM, // reliable, ordered bytestream
-                IPPROTO_TCP // use TCP TODO: implement UDP, GRPC
-                )
-        );
+        Socket listeningSocket(socket(
+            AF_INET,     // address family - we'll uniquely identify endpoints using (ipv4 + port #)
+            SOCK_STREAM, // reliable, ordered bytestream
+            IPPROTO_TCP  // use TCP TODO: implement UDP, GRPC
+            ));
 
         if (listeningSocket.get() == -1) {
             throwSocketError("Failed to create socket");
@@ -178,15 +182,14 @@ private:
          * a previous connection might still be in the TIME_WAIT state.
          */
         const int enable = 1;
-        if (setsockopt(
-                listeningSocket.get(), // Socket to configure
-                SOL_SOCKET,            // Socket-level option
-                SO_REUSEADDR,          // Enable address reuse
-                &enable,               // Pointer to the option value
-                sizeof(enable)         // Size of the option value
-            ) == -1) {
+        if (setsockopt(listeningSocket.get(), // Socket to configure
+                       SOL_SOCKET,            // Socket-level option
+                       SO_REUSEADDR,          // Enable address reuse
+                       &enable,               // Pointer to the option value
+                       sizeof(enable)         // Size of the option value
+                       ) == -1) {
             throwSocketError("Failed to enable SO_REUSEADDR");
-            }
+        }
 
         // Bind socket to IP + port
         sockaddr_in socketAddr{}; // Struct holding an IPv4 address and port.
@@ -199,20 +202,20 @@ private:
         // to network byte order (big-endian).
         socketAddr.sin_port = htons(port);
 
-        if (bind(
-            listeningSocket.get(),
-            reinterpret_cast<sockaddr*>(&socketAddr),
-            sizeof(socketAddr)) == -1) {
-                // Note: we cast our IPv4-specific address pointer to the generic
-                // socket address pointer type expected by bind().
-                // The underlying sockaddr_in structure remains unchanged.
-                // Not possible to static cast - as the both types are unrelated and have no defined conversion
-                throwSocketError("Could not bind server socket");
-            }
+        if (bind(listeningSocket.get(), reinterpret_cast<sockaddr*>(&socketAddr),
+                 sizeof(socketAddr)) == -1) {
+            // Note: we cast our IPv4-specific address pointer to the generic
+            // socket address pointer type expected by bind().
+            // The underlying sockaddr_in structure remains unchanged.
+            // Not possible to static cast - as the both types are unrelated and have no defined
+            // conversion
+            throwSocketError("Could not bind server socket");
+        }
 
         // listen for incoming connections
         // The OS maintains a queue of pending connections
-        if (listen(listeningSocket.get(),1) < 0) { // 1 because each client has it's own port/host - as per the guidelines
+        if (listen(listeningSocket.get(), 1) <
+            0) { // 1 because each client has it's own port/host - as per the guidelines
             throwSocketError("Could not listen on server socket");
         }
         return listeningSocket;
@@ -231,13 +234,16 @@ private:
          */
 
         // Accept an incoming client connection.
-        // accept takes a connection from the queue and returns a new socket dedicated to communicating with that client.
-        // We pass nullptr for the last two arguments because we don't need to retrieve the client's remote IP address or port.
-        const int clientSocket = accept( // used to send and receive data with this particular client
-            listeningSocket.get(),   // Which listening socket to accept from
-            nullptr,                // Where the OS should write the remote IP and port
-            nullptr                 // How much memory is available in clientAddr. OS updates this with the actual address size.
-        );
+        // accept takes a connection from the queue and returns a new socket dedicated to
+        // communicating with that client. We pass nullptr for the last two arguments because we
+        // don't need to retrieve the client's remote IP address or port.
+        const int clientSocket =
+            accept(                    // used to send and receive data with this particular client
+                listeningSocket.get(), // Which listening socket to accept from
+                nullptr,               // Where the OS should write the remote IP and port
+                nullptr // How much memory is available in clientAddr. OS updates this with the
+                        // actual address size.
+            );
 
         if (clientSocket == -1) {
             throwSocketError("Failed to accept client connection");
@@ -245,7 +251,8 @@ private:
         return Socket(clientSocket);
     }
 
-    void establishServerClientConnections(const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
+    void establishServerClientConnections(const Socket& marketDataListenerSocket,
+                                          const Socket& orderEntryListenerSocket) {
         listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
         listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
@@ -254,10 +261,9 @@ private:
 
         std::clog << "Attempting to connect to clients..." << '\n';
         while (marketDataSocket.get() == -1 || orderEntrySocket.get() == -1) {
-            const int result = poll(
-                listeningSockets, // Array of sockets we're monitoring
-                2, //Number of sockets
-                500); // Wait up to 500 milliseconds
+            const int result = poll(listeningSockets, // Array of sockets we're monitoring
+                                    2,                // Number of sockets
+                                    500);             // Wait up to 500 milliseconds
 
             if (result == 0) {
                 // Timeout expired
@@ -271,13 +277,15 @@ private:
                 }
                 throwSocketError("Failed to poll listening sockets");
             }
-            if (marketDataSocket.get() == -1 && (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)){
+            if (marketDataSocket.get() == -1 &&
+                (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)) {
                 // Accept Market Data messages
                 marketDataSocket = createDataExchangeSocket(marketDataListenerSocket);
                 std::println("SERVER: Successfully connected to MarketData Client");
             }
 
-            if (orderEntrySocket.get() == -1 && (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN)) {
+            if (orderEntrySocket.get() == -1 &&
+                (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN)) {
                 // Accept order entry messages
                 orderEntrySocket = createDataExchangeSocket(orderEntryListenerSocket);
                 std::println("SERVER: Successfully connected to OrderEntry Client");
@@ -294,35 +302,32 @@ private:
     void processIncomingMessages(std::stop_token stopToken) {
         TCPByteStream marketDataByteStream{marketDataSocket};
         ByteStreamHandler marketDataByteStreamHandler(
-            &marketDataByteStream,
-            [this](const Message& message)->void {
-            std::clog << std::get<Quote>(message).symbol << '\n';
-            std::clog << "Successfully received message from marketData client" << '\n';
-            std::clog << '\n';
+            &marketDataByteStream, [this](const Message& message) -> void {
+                std::clog << std::get<Quote>(message).symbol << '\n';
+                std::clog << "Successfully received message from marketData client" << '\n';
+                std::clog << '\n';
 
-            //Update server state
-            l1.update(std::get<Quote>(message));
-            vwapWindow.push( std::get<Quote>(message));
-        });
+                // Update server state
+                l1.update(std::get<Quote>(message));
+                vwapWindow.push(std::get<Quote>(message));
+            });
 
         TCPByteStream orderEntryByteStream{orderEntrySocket};
         ByteStreamHandler orderEntryByteStreamHandler(
-            &orderEntryByteStream,
-            [this](const Message& message)->void {
-            std::clog << std::get<Trade>(message).symbol << '\n';
-            std::clog << "Successfully received message from orderEntry client" << '\n';
-            std::clog << '\n';
+            &orderEntryByteStream, [this](const Message& message) -> void {
+                std::clog << std::get<Trade>(message).symbol << '\n';
+                std::clog << "Successfully received message from orderEntry client" << '\n';
+                std::clog << '\n';
 
-            // Update the vwap window - we needn't wait for more quotes to come in!
-            vwapWindow.update(std::get<Trade>(message).ts_ns);
-        });
+                // Update the vwap window - we needn't wait for more quotes to come in!
+                vwapWindow.update(std::get<Trade>(message).ts_ns);
+            });
 
         std::array<StreamStatus, 2> streamStates = {StreamStatus::Active, StreamStatus::Active};
         while (!stopToken.stop_requested()) {
-            const int result = poll(
-                listeningSockets, // Array of sockets we're monitoring
-                2, //Number of sockets
-                500); // Wait up to 500 milliseconds
+            const int result = poll(listeningSockets, // Array of sockets we're monitoring
+                                    2,                // Number of sockets
+                                    500);             // Wait up to 500 milliseconds
 
             if (result == 0) {
                 // Timeout expired
@@ -340,58 +345,56 @@ private:
 
             const auto marketDataStatus = listeningSockets[MARKET_DATA_SOCKET_INT].revents;
             const auto orderEntryStatus = listeningSockets[ORDER_ENTRY_SOCKET_INT].revents;
-            if (marketDataStatus & (
-                POLLIN | // Socket ready for reading
-                POLLHUP   // Peer closed its connection, read out the remaining bytes
-                )){
-                streamStates[MARKET_DATA_SOCKET_INT] = marketDataByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
-            }
-            else if (
-                marketDataStatus & (POLLNVAL | POLLERR)   // You're polling a descriptor that's already been closed
+            if (marketDataStatus &
+                (POLLIN | // Socket ready for reading
+                 POLLHUP  // Peer closed its connection, read out the remaining bytes
+                 )) {
+                streamStates[MARKET_DATA_SOCKET_INT] =
+                    marketDataByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
+            } else if (marketDataStatus &
+                       (POLLNVAL |
+                        POLLERR) // You're polling a descriptor that's already been closed
             ) {
                 throw std::runtime_error("Socket failure on server-side");
             }
 
-
-            if (orderEntryStatus & (
-                POLLIN | // Socket ready for reading
-                POLLHUP   // Peer closed its connection, read out the remaining bytes
-                )){
-                streamStates[ORDER_ENTRY_SOCKET_INT] = orderEntryByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
-                }
-            else if (
-                orderEntryStatus & (POLLNVAL | POLLERR)   // You're polling a descriptor that's already been closed
+            if (orderEntryStatus &
+                (POLLIN | // Socket ready for reading
+                 POLLHUP  // Peer closed its connection, read out the remaining bytes
+                 )) {
+                streamStates[ORDER_ENTRY_SOCKET_INT] =
+                    orderEntryByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
+            } else if (orderEntryStatus &
+                       (POLLNVAL |
+                        POLLERR) // You're polling a descriptor that's already been closed
             ) {
                 throw std::runtime_error("Socket failure on server-side");
             }
 
-            if (
-                std::find(
-                    streamStates.begin(),
-                    streamStates.end(),
-                    StreamStatus::Completed) != streamStates.end()) {
+            if (std::find(streamStates.begin(), streamStates.end(), StreamStatus::Completed) !=
+                streamStates.end()) {
                 // if either stream ends, close both sockets and exit
                 marketDataSocket = std::move(Socket{});
                 orderEntrySocket = std::move(Socket{});
                 break;
             }
-
         }
     }
 
-public:
-    explicit SlipstreamServer(const uint64_t vwapWindowMs): vwapWindow(VWAPWindow(vwapWindowMs)) {}
+  public:
+    explicit SlipstreamServer(const uint64_t vwapWindowMs) : vwapWindow(VWAPWindow(vwapWindowMs)) {}
 
     void run(std::stop_token stopToken, std::latch& serverClientLatch) {
         // Sockets responsible for establishing connections
-        Socket marketDataListenerSocket = createListeningSocket(marketDataListenerHost, marketDataListenerPort);
+        Socket marketDataListenerSocket =
+            createListeningSocket(marketDataListenerHost, marketDataListenerPort);
         serverClientLatch.count_down();
-        Socket orderEntryListenerSocket = createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
+        Socket orderEntryListenerSocket =
+            createListeningSocket(orderEntryListenerHost, orderEntryListenerPort);
         serverClientLatch.count_down();
 
         establishServerClientConnections(marketDataListenerSocket, orderEntryListenerSocket);
         processIncomingMessages(std::move(stopToken));
-
     }
 };
-#endif //SLIPSTREAM_SERVER_H
+#endif // SLIPSTREAM_SERVER_H

@@ -58,5 +58,5 @@ class CsvReader {
     // initialize stream with an empty span - then replace at the end of constructor body
     std::ispanstream stream{std::span<const char>{}};
 
-    const std::string symbol; //instrument to filter on
+    const std::string symbol; // instrument to filter on
 };
