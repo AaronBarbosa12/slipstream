@@ -117,7 +117,8 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     using Clock = std::chrono::steady_clock;
     constexpr int numEntriesToRead = 5;
 
-    // Read the first `numEntriesToRead` entries and extract their timestamps.
+    // Read the first `numEntriesToRead` entries - compute how long
+    // it should take to receive each message first, extract their timestamps.
     std::string symbol = "SYNTH2";
     CsvReader csvReader{symbol};
     std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
@@ -132,26 +133,22 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     // Calculate the expected elapsed time relative to the first message.
     std::ranges::transform(
         expectedFlightTimes, expectedFlightTimes.begin(),
-        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; });
+        [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; }
+    );
 
+    // Perform the actual timing experiment
     std::vector<Clock::time_point> arrivalTimes;
     std::stop_source stopSource;
-
-    auto recordArrival = [&](std::span<const std::byte>) {
-        arrivalTimes.push_back(Clock::now());
-
-        // Stop replay after receiving all expected messages.
-        if (arrivalTimes.size() == expectedFlightTimes.size()) {
-            stopSource.request_stop();
-        }
-    };
-
-    MarketDataClient marketDataClient{recordArrival};
-    OrderEntryClient orderEntryClient{recordArrival};
-    CsvReader csvReaderTwo{symbol};
-
-    TradeQuoteEmitter emitter{&csvReaderTwo, &marketDataClient, &orderEntryClient};
-    emitter.run(stopSource.get_token());
+    // auto recordArrival = [&](std::span<const std::byte>) {
+    //     arrivalTimes.push_back(Clock::now());
+    //
+    //     // Stop replay after receiving all expected messages.
+    //     if (arrivalTimes.size() == expectedFlightTimes.size()) {
+    //         stopSource.request_stop();
+    //     }
+    // };
+    MessageClients clients{symbol,recordArrival,recordArrival};
+    clients.run(stopSource.get_token());
 
     ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());
 

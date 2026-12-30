@@ -3,6 +3,7 @@
 #include <functional>
 #include <span>
 #include <thread>
+#include "../lib/libslipstream_codec.h"
 #include "../lib/networking.h"
 #include "../lib/csv_reader.h"
 #include <print>
@@ -80,63 +81,79 @@ inline void sendMessageBuffer(const Socket& socket, std::span<const std::byte> m
   }
 }
 
+class IMessageTransportStrategy {
+public:
+  virtual ~IMessageTransportStrategy() = default;
+  // Delete copying (avoid double closing sockets and such
+  // IMessageTransportStrategy(const IMessageTransportStrategy&) = delete;
+  // IMessageTransportStrategy& operator=(const IMessageTransportStrategy&) = delete;
+  //
+  // IMessageTransportStrategy(IMessageTransportStrategy&&) = delete;
+  // IMessageTransportStrategy& operator=(IMessageTransportStrategy&&) = delete;
+
+  virtual void send(const Message& message) = 0;
+};
+
+//TODO: Make this general for all message types
+template<typename T>
+class TCPTransportStrategy final : public IMessageTransportStrategy {
+private:
+  Socket socket;
+
+  // Fixed-size buffer for encoding outgoing frames.
+  static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(T);
+  std::array<std::byte, frameSize> messageBuffer;
+
+public:
+  TCPTransportStrategy(const std::string_view host, const uint16_t port):socket(connectToServer(host, port)) {}
+
+  virtual void send(const Message& message) override {
+    const T& concreteMessage = std::get<T>(message);
+    messageToByteArray(concreteMessage, messageBuffer.data());
+    sendMessageBuffer(socket, messageBuffer);
+  }
+};
+
 class MarketDataClient {
   private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Quote);
-    Socket marketDataSocket;
-
-    // fixed size buffer to write Quote objects into before they get sent over the connection
-    std::array<std::byte, frameSize> quoteBuffer{};
-    std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
-      sendMessageBuffer(marketDataSocket, messageBuffer);
-    };
+    IMessageTransportStrategy& transportStrategy;
 
   public:
     explicit MarketDataClient() = default;
-    explicit MarketDataClient(std::function<void(std::span<const std::byte>)> callback);
-
-    void sendQuote(const Quote& quote);
-
-    void connect() {
-        std::println("MARKET_DATA_CLIENT: Requesting connection to server...");
-        marketDataSocket = connectToServer(marketDataListenerHost, marketDataListenerPort);
-    }
+    explicit MarketDataClient(IMessageTransportStrategy& transportStrategy): transportStrategy(transportStrategy) {};
+    void send(const Message& message) const;
 };
 
 class OrderEntryClient {
   private:
     static constexpr size_t frameSize = sizeof(FrameHeader) + sizeof(Trade);
-    Socket orderEntrySocket;
+    IMessageTransportStrategy& transportStrategy;
 
-    // Fixed-size buffer for encoding outgoing trade frames.
-    std::array<std::byte, frameSize> tradeBuffer{};
-    std::function<void(std::span<const std::byte>)> callback = [this](std::span<const std::byte> messageBuffer) -> void {
-        sendMessageBuffer(orderEntrySocket, messageBuffer);
-    };
   public:
     explicit OrderEntryClient() = default;
-    explicit OrderEntryClient(std::function<void(std::span<const std::byte>)> callback);
-
-    void sendTrade(const Trade& trade);
+    explicit OrderEntryClient(IMessageTransportStrategy& transportStrategy): transportStrategy(transportStrategy) {};
+    void send(const Message& message) const;
 
     // TODO: Implement in M2/M3
     void onMessage(const Message& message);
     void onNewOrder(const NewOrder& order);
     void onHeartbeat(const Heartbeat& heartbeat);
     void onSessionControl(const SessionControl& control);
-
-    void connect() {
-      std::println("ORDER_ENTRY_CLIENT: Requesting connection to server...");
-       orderEntrySocket = connectToServer(orderEntryListenerHost, orderEntryListenerPort);
-    }
 };
 
 class MessageClients {
   private:
     std::string symbol;
+    IMessageTransportStrategy& marketDataTransportStrategy;
+    IMessageTransportStrategy& orderEntryTransportStrategy;
 
   public:
-    explicit MessageClients(std::string_view symbol):symbol(symbol) {};
+    explicit MessageClients(
+      const std::string_view symbol,
+      IMessageTransportStrategy& marketDataTransportStrategy,
+      IMessageTransportStrategy& orderEntryTransportStrategy
+      ): symbol(symbol), marketDataTransportStrategy(marketDataTransportStrategy), orderEntryTransportStrategy(orderEntryTransportStrategy) {};
     void run(std::stop_token stopToken);
 };
 #endif // SLIPSTREAM_CLIENTS_H

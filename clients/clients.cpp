@@ -3,36 +3,23 @@
 //
 
 #include "clients.h"
-#include <iostream>
 
-MarketDataClient::MarketDataClient(std::function<void(std::span<const std::byte>)> callback)
-    : callback(std::move(callback)) {}
-
-void MarketDataClient::sendQuote(const Quote& quote) {
-    messageToByteArray(quote, quoteBuffer.data());
-    callback(quoteBuffer);
+void MarketDataClient::send(const Message& message) const {
+    transportStrategy.send(message);
 }
-
-OrderEntryClient::OrderEntryClient(std::function<void(std::span<const std::byte>)> callback)
-    : callback(std::move(callback)) {}
-
-void OrderEntryClient::sendTrade(const Trade& trade) {
-    messageToByteArray(trade, tradeBuffer.data());
-    callback(tradeBuffer);
+void OrderEntryClient::send(const Message& message) const {
+    transportStrategy.send(message);
 }
 
 void MessageClients::run(std::stop_token stopToken) {
+    CsvReader csvReader{symbol};
+    MarketDataClient marketDataClient{marketDataTransportStrategy};
+    OrderEntryClient orderEntryClient{orderEntryTransportStrategy};
+
     using namespace std::chrono_literals;
     const std::chrono::time_point<std::chrono::steady_clock> startTime =
         std::chrono::steady_clock::now();
     std::optional<std::chrono::nanoseconds> timeStampFirstMessage{std::nullopt};
-
-    CsvReader csvReader{symbol};
-    MarketDataClient marketDataClient{};
-    marketDataClient.connect();
-
-    OrderEntryClient orderEntryClient{};
-    orderEntryClient.connect();
 
     while (!stopToken.stop_requested()) {
         std::optional<Message> csvLine = csvReader.readNextRecord();
@@ -68,9 +55,9 @@ void MessageClients::run(std::stop_token stopToken) {
         }
 
         if (std::holds_alternative<Quote>(messageValue)) {
-            marketDataClient.sendQuote(std::get<Quote>(messageValue));
+            marketDataClient.send(messageValue);
         } else if (std::holds_alternative<Trade>(messageValue)) {
-            orderEntryClient.sendTrade(std::get<Trade>(messageValue));
+            orderEntryClient.send(messageValue);
         } else {
             throw std::logic_error("Unknown message type");
         }
