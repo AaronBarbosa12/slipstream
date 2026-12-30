@@ -62,16 +62,21 @@ int main(int argc, char* argv[]) {
 
     serverListeningForConnections.wait();
 
-    TCPTransportStrategy<Quote> marketDataTransportStrategy{marketDataListenerHost, marketDataListenerPort};
-    TCPTransportStrategy<Trade> orderEntryTransportStrategy{orderEntryListenerHost, orderEntryListenerPort};
-    MessageClients clients{config.symbol,
-        marketDataTransportStrategy,
-        orderEntryTransportStrategy,
-    };
-    std::jthread clientThread(
-         &MessageClients::run, &clients
-    );
-    clientThread.join();
+    {
+        // TCPTransportStrategy owns the client sockets - want to make sure they
+        // also get deleted when the clients disconnect. Hence the nested scope here
+        TCPTransportStrategy<Quote> marketDataTransportStrategy{marketDataListenerHost, marketDataListenerPort};
+        TCPTransportStrategy<Trade> orderEntryTransportStrategy{orderEntryListenerHost, orderEntryListenerPort};
+        MessageClients clients{
+            config.symbol,
+            marketDataTransportStrategy,
+            orderEntryTransportStrategy,
+        };
+        std::jthread clientThread(
+             &MessageClients::run, &clients
+        );
+        clientThread.join();
+    }
     serverThread.join();
 
     return 0;

@@ -111,6 +111,28 @@ TEST(NetworkTest, IncompleteFrameAtEOF) {
     EXPECT_FALSE(messageReceived);
 }
 
+class TimingTestTransportStrategy :public IMessageTransportStrategy{
+private:
+    std::stop_source& stopSource;
+    std::vector<std::chrono::steady_clock::time_point>& arrivalTimes;
+    std::vector<std::chrono::nanoseconds>& expectedFlightTimes;
+
+public:
+    TimingTestTransportStrategy(
+        std::stop_source& stopSource,
+        std::vector<std::chrono::steady_clock::time_point>& arrivalTimes,
+        std::vector<std::chrono::nanoseconds>& expectedFlightTimes
+    ): stopSource{stopSource}, arrivalTimes(arrivalTimes), expectedFlightTimes(expectedFlightTimes){}
+
+    virtual void send(const Message& message) {
+        arrivalTimes.push_back(std::chrono::steady_clock::now());
+
+        // Stop replay after receiving all expected messages.
+        if (arrivalTimes.size() == expectedFlightTimes.size()) {
+            stopSource.request_stop();
+        }
+    }
+};
 TEST(NetworkTest, TestMessageTimingOffline) {
     // Make sure market data quotes are emitted at the right time
     using namespace std::chrono_literals;
@@ -121,7 +143,7 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     // it should take to receive each message first, extract their timestamps.
     std::string symbol = "SYNTH2";
     CsvReader csvReader{symbol};
-    std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
+    std::vector<std::chrono::nanoseconds> expectedFlightTimes{numEntriesToRead};
     for (auto& timestamp : expectedFlightTimes) {
         const auto record = csvReader.readNextRecord();
         ASSERT_TRUE(record.has_value());
@@ -139,15 +161,11 @@ TEST(NetworkTest, TestMessageTimingOffline) {
     // Perform the actual timing experiment
     std::vector<Clock::time_point> arrivalTimes;
     std::stop_source stopSource;
-    // auto recordArrival = [&](std::span<const std::byte>) {
-    //     arrivalTimes.push_back(Clock::now());
-    //
-    //     // Stop replay after receiving all expected messages.
-    //     if (arrivalTimes.size() == expectedFlightTimes.size()) {
-    //         stopSource.request_stop();
-    //     }
-    // };
-    MessageClients clients{symbol,recordArrival,recordArrival};
+
+    TimingTestTransportStrategy marketDataTransportStrategy{stopSource, arrivalTimes, expectedFlightTimes};
+    TimingTestTransportStrategy orderEntryTransportStrategy{stopSource, arrivalTimes, expectedFlightTimes};
+
+    MessageClients clients{symbol,marketDataTransportStrategy,orderEntryTransportStrategy};
     clients.run(stopSource.get_token());
 
     ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());

@@ -84,12 +84,13 @@ inline void sendMessageBuffer(const Socket& socket, std::span<const std::byte> m
 class IMessageTransportStrategy {
 public:
   virtual ~IMessageTransportStrategy() = default;
-  // Delete copying (avoid double closing sockets and such
-  // IMessageTransportStrategy(const IMessageTransportStrategy&) = delete;
-  // IMessageTransportStrategy& operator=(const IMessageTransportStrategy&) = delete;
-  //
-  // IMessageTransportStrategy(IMessageTransportStrategy&&) = delete;
-  // IMessageTransportStrategy& operator=(IMessageTransportStrategy&&) = delete;
+  // Delete copying (avoid double closing sockets and such)
+  IMessageTransportStrategy(const IMessageTransportStrategy&) = delete;
+  IMessageTransportStrategy& operator=(const IMessageTransportStrategy&) = delete;
+
+  IMessageTransportStrategy(IMessageTransportStrategy&&) = default;
+  IMessageTransportStrategy& operator=(IMessageTransportStrategy&&) = default;
+  IMessageTransportStrategy() = default;
 
   virtual void send(const Message& message) = 0;
 };
