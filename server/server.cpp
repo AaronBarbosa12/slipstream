@@ -12,7 +12,7 @@
 
 constexpr int MS_TO_NS = 1'000'000;
 
-[[nodiscard]] constexpr bool isOutsideInt64Range(const __int128_t value) noexcept {
+[[nodiscard]] bool isOutsideInt64Range(const __int128_t value) noexcept {
     constexpr __int128_t minInt64 = std::numeric_limits<int64_t>::min();
     constexpr __int128_t maxInt64 = std::numeric_limits<int64_t>::max();
 

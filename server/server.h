@@ -18,7 +18,7 @@ constexpr int MARKET_DATA_SOCKET_INT = 0;
 constexpr int ORDER_ENTRY_SOCKET_INT = 1;
 constexpr size_t MAX_BYTES_TO_PROCESS = 1024;
 
-[[nodiscard]] constexpr bool isOutsideInt64Range(__int128_t value) noexcept;
+[[nodiscard]] bool isOutsideInt64Range(__int128_t value) noexcept;
 [[nodiscard]] int64_t checkedVwapToInt64(__int128_t value);
 int64_t computeVwap(const Quote& quote);
 
