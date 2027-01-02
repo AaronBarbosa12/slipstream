@@ -76,7 +76,6 @@ int64_t parsePriceString(std::string_view priceString) {
     auto wholeValue = parseIntString(priceString.substr(0, decimalPos));
     auto decimalValue = parseIntString(priceString.substr(decimalPos + 1));
 
-    constexpr int64_t WHOLE_PART_SCALE = 10'000;
     constexpr int64_t DECIMAL_PART_SCALE = 100;
     constexpr int64_t MAX_PRICE = std::numeric_limits<int64_t>::max();
 
@@ -91,13 +90,13 @@ int64_t parsePriceString(std::string_view priceString) {
     //
     // We can rearrange this as:
     // wholeValue <= (MAX_PRICE - scaledDecimal) / 10'000
-    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / WHOLE_PART_SCALE;
+    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / PRICE_SCALE;
 
     if (wholeValue > maxWholeValue) {
         throw std::invalid_argument("Price exceeds int64_t range: " + std::string(priceString));
     }
 
-    return wholeValue * WHOLE_PART_SCALE + scaledDecimal;
+    return wholeValue * PRICE_SCALE + scaledDecimal;
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {

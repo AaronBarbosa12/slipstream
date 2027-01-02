@@ -11,6 +11,12 @@
 #include <utility>
 #include <variant>
 
+inline constexpr int64_t PRICE_SCALE = 10'000;
+
+constexpr double toDisplayPrice(const int64_t price) noexcept {
+    return static_cast<double>(price) / PRICE_SCALE;
+}
+
 enum class FrameType : std::uint8_t {
     Quote = 1,
     Trade = 2,
@@ -20,6 +26,7 @@ enum class FrameType : std::uint8_t {
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
+
 // TODO: Make it impossible to initialize these objects in an invalid state
 struct FrameHeader {
     uint16_t body_len;

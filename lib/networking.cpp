@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <print>
 
 size_t getMessageSize(const Message& message) {
     return std::visit([](const auto& msg) { return sizeof(msg); }, message);
@@ -39,7 +40,7 @@ ByteStreamSimulator::ByteStreamSimulator(const std::vector<Message>& messages,
     if (shouldValidatePacketSizes) {
         validatePacketSizes();
     } else {
-        std::clog << "[WARNING] ByteStreamSimulator: Packet size validation is disabled.\n";
+        std::println("[Warning] ByteStreamSimulator: Packet size validation is disabled.]");
     }
     packetSizesIter_ = packetSizes_.begin();
 }

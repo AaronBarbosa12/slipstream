@@ -96,6 +96,26 @@ class VWAPWindow {
         return checkedVwapToInt64(result);
     }
 };
+template <>
+struct std::formatter<VWAPWindow> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        return ctx.begin();
+    }
+
+    auto format(const VWAPWindow& book, std::format_context& ctx) const {
+        if (auto vwap = book.computeRollingVwap(); vwap) {
+            return std::format_to(
+                ctx.out(),
+                "VWAP: ${:.2f}",
+                toDisplayPrice(vwap.value())
+            );
+        }
+        return std::format_to(
+            ctx.out(),
+            "VWAP: -"
+        );
+    }
+};
 
 class L1Book {
     // Each quote replaces both sides of the book. A zero quantity clears
@@ -118,16 +138,16 @@ class L1Book {
         return ask_qty > 0;
     }
 
-    [[nodiscard]] int64_t bidPrice() const noexcept {
+    int64_t bidPrice() const noexcept {
         return bid_px;
     }
-    [[nodiscard]] uint32_t bidQuantity() const noexcept {
+    uint32_t bidQuantity() const noexcept {
         return bid_qty;
     }
-    [[nodiscard]] int64_t askPrice() const noexcept {
+    int64_t askPrice() const noexcept {
         return ask_px;
     }
-    [[nodiscard]] uint32_t askQuantity() const noexcept {
+    uint32_t askQuantity() const noexcept {
         return ask_qty;
     }
 
@@ -144,6 +164,28 @@ class L1Book {
     }
 };
 
+template <>
+struct std::formatter<L1Book> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        return ctx.begin();
+    }
+
+    auto format(const L1Book& book, std::format_context& ctx) const {
+        auto formatSide = [](const bool available, const int64_t price, const uint32_t qty) {
+            if (!available) {
+                return std::string{"-"};
+            }
+            return std::format("{} @ ${:.2f}", qty, toDisplayPrice(price));
+        };
+
+        return std::format_to(
+            ctx.out(),
+            "L1 Book | Bid: {} | Ask: {}",
+            formatSide(book.hasBid(), book.bidPrice(), book.bidQuantity()),
+            formatSide(book.hasAsk(), book.askPrice(), book.askQuantity())
+        );
+    }
+};
 class SlipstreamServer {
   private:
     // Sockets responsible for exchanging actual data
@@ -259,7 +301,7 @@ class SlipstreamServer {
         listeningSockets[ORDER_ENTRY_SOCKET_INT].fd = orderEntryListenerSocket.get();
         listeningSockets[ORDER_ENTRY_SOCKET_INT].events = POLLIN;
 
-        std::clog << "Attempting to connect to clients..." << '\n';
+        std::println("Attempting to connect to clients...");
         while (marketDataSocket.get() == -1 || orderEntrySocket.get() == -1) {
             const int result = poll(listeningSockets, // Array of sockets we're monitoring
                                     2,                // Number of sockets
@@ -281,14 +323,14 @@ class SlipstreamServer {
                 (listeningSockets[MARKET_DATA_SOCKET_INT].revents & POLLIN)) {
                 // Accept Market Data messages
                 marketDataSocket = createDataExchangeSocket(marketDataListenerSocket);
-                std::println("SERVER: Successfully connected to MarketData Client");
+                std::println("[SERVER]: Successfully connected to MarketData Client");
             }
 
             if (orderEntrySocket.get() == -1 &&
                 (listeningSockets[ORDER_ENTRY_SOCKET_INT].revents & POLLIN)) {
                 // Accept order entry messages
                 orderEntrySocket = createDataExchangeSocket(orderEntryListenerSocket);
-                std::println("SERVER: Successfully connected to OrderEntry Client");
+                std::println("[SERVER]: Successfully connected to OrderEntry Client");
             }
         }
         // start listening to the newly establish sockets
@@ -303,24 +345,19 @@ class SlipstreamServer {
         TCPByteStream marketDataByteStream{marketDataSocket};
         ByteStreamHandler marketDataByteStreamHandler(
             &marketDataByteStream, [this](const Message& message) -> void {
-                std::clog << std::get<Quote>(message).symbol << '\n';
-                std::clog << "Successfully received message from marketData client" << '\n';
-                std::clog << '\n';
-
                 // Update server state
                 l1.update(std::get<Quote>(message));
                 vwapWindow.push(std::get<Quote>(message));
+
+                std::println("[SERVER]: {}, {}", vwapWindow, l1);
             });
 
         TCPByteStream orderEntryByteStream{orderEntrySocket};
         ByteStreamHandler orderEntryByteStreamHandler(
             &orderEntryByteStream, [this](const Message& message) -> void {
-                std::clog << std::get<Trade>(message).symbol << '\n';
-                std::clog << "Successfully received message from orderEntry client" << '\n';
-                std::clog << '\n';
-
                 // Update the vwap window - we needn't wait for more quotes to come in!
                 vwapWindow.update(std::get<Trade>(message).ts_ns);
+                std::println("[SERVER]: {}, {}", vwapWindow, l1);
             });
 
         std::array<StreamStatus, 2> streamStates = {StreamStatus::Active, StreamStatus::Active};
