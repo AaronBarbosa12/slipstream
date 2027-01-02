@@ -355,8 +355,7 @@ class SlipstreamServer {
         TCPByteStream orderEntryByteStream{orderEntrySocket};
         ByteStreamHandler orderEntryByteStreamHandler(
             &orderEntryByteStream, [this](const Message& message) -> void {
-                // Update the vwap window - we needn't wait for more quotes to come in!
-                vwapWindow.update(std::get<Trade>(message).ts_ns);
+                // TODO: we can update the vwap window here - we needn't wait for more quotes to come in!
                 std::println("[SERVER]: {}, {}", vwapWindow, l1);
             });
 
