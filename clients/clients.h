@@ -13,7 +13,7 @@
 #include <variant>
 
 [[nodiscard]] Socket connectToServer(const std::string_view listenerHost,
-                                      const uint16_t listenerPort);
+                                     const uint16_t listenerPort);
 
 void sendMessageBuffer(const Socket& socket, std::span<const std::byte> messageBuffer);
 

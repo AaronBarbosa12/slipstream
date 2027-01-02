@@ -10,6 +10,8 @@
 #include <sys/socket.h>
 #include <variant>
 
+constexpr int MS_TO_NS = 1'000'000;
+
 [[nodiscard]] constexpr bool isOutsideInt64Range(const __int128_t value) noexcept {
     constexpr __int128_t minInt64 = std::numeric_limits<int64_t>::min();
     constexpr __int128_t maxInt64 = std::numeric_limits<int64_t>::max();
@@ -17,7 +19,7 @@
     return value < minInt64 || value > maxInt64;
 }
 
-int64_t checkedVwapToInt64(__int128_t value) {
+int64_t checkedVwapToInt64(const __int128_t value) {
     if (isOutsideInt64Range(value)) {
         throw std::invalid_argument("Cannot calculate VWAP with overflow");
     }
@@ -39,8 +41,7 @@ int64_t computeVwap(const Quote& quote) {
     return checkedVwapToInt64(result);
 }
 
-VWAPWindow::VWAPWindow(const uint64_t vwapWindowMs)
-    : vwapWindowNs(1'000'000 * vwapWindowMs) {}
+VWAPWindow::VWAPWindow(const uint64_t vwapWindowMs) : vwapWindowNs(MS_TO_NS * vwapWindowMs) {}
 
 std::size_t VWAPWindow::getSize() const {
     return window.size();
@@ -80,19 +81,12 @@ std::optional<int64_t> VWAPWindow::computeRollingVwap() const {
     return checkedVwapToInt64(result);
 }
 
-std::format_context::iterator std::formatter<VWAPWindow>::format(
-    const VWAPWindow& book, std::format_context& ctx) const {
+std::format_context::iterator std::formatter<VWAPWindow>::format(const VWAPWindow& book,
+                                                                 std::format_context& ctx) const {
     if (auto vwap = book.computeRollingVwap(); vwap) {
-        return std::format_to(
-            ctx.out(),
-            "VWAP: ${:.2f}",
-            toDisplayPrice(vwap.value())
-        );
+        return std::format_to(ctx.out(), "VWAP: ${:.2f}", toDisplayPrice(vwap.value()));
     }
-    return std::format_to(
-        ctx.out(),
-        "VWAP: -"
-    );
+    return std::format_to(ctx.out(), "VWAP: -");
 }
 
 bool L1Book::hasBid() const {
@@ -131,8 +125,8 @@ void L1Book::update(const Quote& quote) {
     lastUpdateTimeNs = quote.ts_ns;
 }
 
-std::format_context::iterator std::formatter<L1Book>::format(
-    const L1Book& book, std::format_context& ctx) const {
+std::format_context::iterator std::formatter<L1Book>::format(const L1Book& book,
+                                                             std::format_context& ctx) const {
     auto formatSide = [](const bool available, const int64_t price, const uint32_t qty) {
         if (!available) {
             return std::string{"-"};
@@ -140,12 +134,9 @@ std::format_context::iterator std::formatter<L1Book>::format(
         return std::format("{} @ ${:.2f}", qty, toDisplayPrice(price));
     };
 
-    return std::format_to(
-        ctx.out(),
-        "L1 Book | Bid: {} | Ask: {}",
-        formatSide(book.hasBid(), book.bidPrice(), book.bidQuantity()),
-        formatSide(book.hasAsk(), book.askPrice(), book.askQuantity())
-    );
+    return std::format_to(ctx.out(), "L1 Book | Bid: {} | Ask: {}",
+                          formatSide(book.hasBid(), book.bidPrice(), book.bidQuantity()),
+                          formatSide(book.hasAsk(), book.askPrice(), book.askQuantity()));
 }
 
 Socket SlipstreamServer::createListeningSocket(std::string_view host, uint16_t port) {
@@ -162,11 +153,11 @@ Socket SlipstreamServer::createListeningSocket(std::string_view host, uint16_t p
      * Note: A socket can exist without an established connection. A connection (which
      * we will establish later) - allows us to exchange actual data
      */
-    Socket listeningSocket(socket(
-        AF_INET,     // address family - we'll uniquely identify endpoints using (ipv4 + port #)
-        SOCK_STREAM, // reliable, ordered bytestream
-        IPPROTO_TCP  // use TCP TODO: implement UDP, GRPC
-        ));
+    Socket listeningSocket(
+        socket(AF_INET, // address family - we'll uniquely identify endpoints using (ipv4 + port #)
+               SOCK_STREAM, // reliable, ordered bytestream
+               IPPROTO_TCP  // use TCP TODO: implement UDP, GRPC
+               ));
 
     if (listeningSocket.get() == -1) {
         throwSocketError("Failed to create socket");
@@ -197,8 +188,8 @@ Socket SlipstreamServer::createListeningSocket(std::string_view host, uint16_t p
     // to network byte order (big-endian).
     socketAddr.sin_port = htons(port);
 
-    if (bind(listeningSocket.get(), reinterpret_cast<sockaddr*>(&socketAddr),
-             sizeof(socketAddr)) == -1) {
+    if (bind(listeningSocket.get(), reinterpret_cast<sockaddr*>(&socketAddr), sizeof(socketAddr)) ==
+        -1) {
         // Note: we cast our IPv4-specific address pointer to the generic
         // socket address pointer type expected by bind().
         // The underlying sockaddr_in structure remains unchanged.
@@ -232,13 +223,12 @@ Socket SlipstreamServer::createDataExchangeSocket(const Socket& listeningSocket)
     // accept takes a connection from the queue and returns a new socket dedicated to
     // communicating with that client. We pass nullptr for the last two arguments because we
     // don't need to retrieve the client's remote IP address or port.
-    const int clientSocket =
-        accept(                    // used to send and receive data with this particular client
-            listeningSocket.get(), // Which listening socket to accept from
-            nullptr,               // Where the OS should write the remote IP and port
-            nullptr // How much memory is available in clientAddr. OS updates this with the
-                    // actual address size.
-        );
+    const int clientSocket = accept( // used to send and receive data with this particular client
+        listeningSocket.get(),       // Which listening socket to accept from
+        nullptr,                     // Where the OS should write the remote IP and port
+        nullptr // How much memory is available in clientAddr. OS updates this with the
+                // actual address size.
+    );
 
     if (clientSocket == -1) {
         throwSocketError("Failed to accept client connection");
@@ -246,8 +236,8 @@ Socket SlipstreamServer::createDataExchangeSocket(const Socket& listeningSocket)
     return Socket(clientSocket);
 }
 
-void SlipstreamServer::establishServerClientConnections(
-    const Socket& marketDataListenerSocket, const Socket& orderEntryListenerSocket) {
+void SlipstreamServer::establishServerClientConnections(const Socket& marketDataListenerSocket,
+                                                        const Socket& orderEntryListenerSocket) {
     listeningSockets[MARKET_DATA_SOCKET_INT].fd = marketDataListenerSocket.get();
     listeningSockets[MARKET_DATA_SOCKET_INT].events = POLLIN;
 
@@ -308,7 +298,8 @@ void SlipstreamServer::processIncomingMessages(std::stop_token stopToken) {
     TCPByteStream orderEntryByteStream{orderEntrySocket};
     ByteStreamHandler orderEntryByteStreamHandler(
         &orderEntryByteStream, [this](const Message& message) -> void {
-            // TODO: we can update the vwap window here - we needn't wait for more quotes to come in!
+            // TODO: we can update the vwap window here - we needn't wait for more quotes to come
+            // in!
             std::println("[SERVER]: {}, {}", vwapWindow, l1);
         });
 
@@ -334,28 +325,24 @@ void SlipstreamServer::processIncomingMessages(std::stop_token stopToken) {
 
         const auto marketDataStatus = listeningSockets[MARKET_DATA_SOCKET_INT].revents;
         const auto orderEntryStatus = listeningSockets[ORDER_ENTRY_SOCKET_INT].revents;
-        if (marketDataStatus &
-            (POLLIN | // Socket ready for reading
-             POLLHUP  // Peer closed its connection, read out the remaining bytes
-             )) {
+        if (marketDataStatus & (POLLIN | // Socket ready for reading
+                                POLLHUP  // Peer closed its connection, read out the remaining bytes
+                                )) {
             streamStates[MARKET_DATA_SOCKET_INT] =
                 marketDataByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
         } else if (marketDataStatus &
-                   (POLLNVAL |
-                    POLLERR) // You're polling a descriptor that's already been closed
+                   (POLLNVAL | POLLERR) // You're polling a descriptor that's already been closed
         ) {
             throw std::runtime_error("Socket failure on server-side");
         }
 
-        if (orderEntryStatus &
-            (POLLIN | // Socket ready for reading
-             POLLHUP  // Peer closed its connection, read out the remaining bytes
-             )) {
+        if (orderEntryStatus & (POLLIN | // Socket ready for reading
+                                POLLHUP  // Peer closed its connection, read out the remaining bytes
+                                )) {
             streamStates[ORDER_ENTRY_SOCKET_INT] =
                 orderEntryByteStreamHandler.processAvailableBytes(MAX_BYTES_TO_PROCESS);
         } else if (orderEntryStatus &
-                   (POLLNVAL |
-                    POLLERR) // You're polling a descriptor that's already been closed
+                   (POLLNVAL | POLLERR) // You're polling a descriptor that's already been closed
         ) {
             throw std::runtime_error("Socket failure on server-side");
         }

@@ -38,8 +38,7 @@ class VWAPWindow {
     [[nodiscard]] std::optional<int64_t> computeRollingVwap() const;
 };
 
-template <>
-struct std::formatter<VWAPWindow> {
+template <> struct std::formatter<VWAPWindow> {
     constexpr auto parse(std::format_parse_context& ctx) {
         return ctx.begin();
     }
@@ -69,8 +68,7 @@ class L1Book {
     void update(const Quote& quote);
 };
 
-template <>
-struct std::formatter<L1Book> {
+template <> struct std::formatter<L1Book> {
     constexpr auto parse(std::format_parse_context& ctx) {
         return ctx.begin();
     }
