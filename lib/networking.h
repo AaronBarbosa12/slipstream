@@ -1,22 +1,15 @@
 #ifndef SLIPSTREAM_NETWORKING_H
 #define SLIPSTREAM_NETWORKING_H
 
-#include <deque>
 #include <functional>
 
 #include "libslipstream_codec.h"
 
 #include <algorithm>
-#include <arpa/inet.h> // For networking operations
-#include <cerrno>
-#include <condition_variable>
-#include <mutex>
+#include <limits>
 #include <optional>
 #include <random>
-#include <string>
-#include <system_error>
-#include <thread>
-#include <unistd.h>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -30,9 +23,7 @@ constexpr uint16_t marketDataListenerPort = 14200;
 constexpr std::string_view orderEntryListenerHost = "127.0.0.1";
 constexpr uint16_t orderEntryListenerPort = 14300;
 
-[[noreturn]] inline void throwSocketError(std::string_view message) {
-    throw std::system_error(errno, std::generic_category(), std::string{message});
-}
+[[noreturn]] void throwSocketError(std::string_view message);
 
 enum class StreamStatus { Active, Completed };
 
@@ -44,36 +35,20 @@ class Socket {
 
   public:
     Socket() = default;
-    explicit Socket(const int fd) : socket_fd(fd) {}
+    explicit Socket(const int fd);
 
     // No copying - double deletions would then be possible
     Socket(const Socket&) = delete;
     Socket& operator=(const Socket&) = delete;
 
     // Move constructor
-    Socket(Socket&& other) noexcept {
-        socket_fd = std::exchange(other.socket_fd, -1);
-    }
+    Socket(Socket&& other) noexcept;
     // Move assignment
-    Socket& operator=(Socket&& other) noexcept {
-        if (this != &other) {
-            if (this->socket_fd != -1) {
-                close(this->socket_fd);
-            }
-            this->socket_fd = std::exchange(other.socket_fd, -1);
-        }
-        return *this;
-    }
+    Socket& operator=(Socket&& other) noexcept;
 
-    ~Socket() {
-        if (socket_fd != -1) {
-            close(socket_fd);
-        }
-    }
+    ~Socket();
 
-    int get() const {
-        return socket_fd;
-    }
+    int get() const;
 };
 
 class IByteStream {
@@ -89,7 +64,7 @@ class TCPByteStream : public IByteStream {
     const Socket& socket;
 
   public:
-    explicit TCPByteStream(const Socket& socket) : socket(socket) {}
+    explicit TCPByteStream(const Socket& socket);
 
     // Delete copy constructor and copy assignment
     TCPByteStream(const TCPByteStream&) = delete;
@@ -99,37 +74,7 @@ class TCPByteStream : public IByteStream {
     TCPByteStream(TCPByteStream&&) = delete;
     TCPByteStream& operator=(TCPByteStream&&) = delete;
 
-    virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override {
-        if (maxLength == 0)
-            return 0;
-
-        const ssize_t bytesReceived = recv(socket.get(), // Connected socket's file descriptor
-                                           bytePtr,      // Where to write the incoming bytes
-                                           maxLength,    // Maximum number of bytes to receive
-                                           MSG_DONTWAIT  // Non-blocking
-        );
-        if (bytesReceived == 0) {
-            /*
-             * the remote peer has performed an orderly shutdown
-             * (closed its side of the connection) and no more data will be sent
-             */
-            return std::nullopt;
-        }
-
-        if (bytesReceived == -1) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                // nothing available right now
-                return 0;
-            } else if (errno == EINTR) {
-                // Interrupted system call
-                return 0;
-            } else {
-                // socket error
-                throwSocketError("Failed to receive data");
-            }
-        }
-        return static_cast<uint16_t>(bytesReceived); // we're sure it's not signed at this point
-    }
+    virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override;
 };
 
 class ByteStreamSimulator : public IByteStream {
@@ -147,9 +92,7 @@ class ByteStreamSimulator : public IByteStream {
     ByteStreamSimulator& operator=(ByteStreamSimulator&&) = delete;
     ~ByteStreamSimulator() override = default;
 
-    size_t getSize() const {
-        return byteStreamSize_;
-    };
+    size_t getSize() const;
 
     virtual std::optional<uint16_t> GetData(std::byte* bytePtr, const uint16_t maxLength) override;
 

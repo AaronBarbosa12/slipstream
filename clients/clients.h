@@ -3,83 +3,19 @@
 #include "../lib/csv_reader.h"
 #include "../lib/libslipstream_codec.h"
 #include "../lib/networking.h"
-#include <functional>
-#include <print>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <span>
-#include <thread>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <variant>
 
-[[nodiscard]] inline Socket connectToServer(const std::string_view listenerHost,
-                                            const uint16_t listenerPort) {
-    Socket clientSocket{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
+[[nodiscard]] Socket connectToServer(const std::string_view listenerHost,
+                                      const uint16_t listenerPort);
 
-    if (clientSocket.get() == -1) {
-        throwSocketError("Failed to create client socket");
-    }
-
-    // Specify the remote server's IPv4 address and port.
-    // Bind socket to IP + port
-    sockaddr_in listeningSocketAddress{};
-    listeningSocketAddress.sin_family = AF_INET;
-    listeningSocketAddress.sin_addr.s_addr = inet_addr(listenerHost.data());
-    listeningSocketAddress.sin_port = htons(listenerPort);
-
-    if (inet_pton(
-            AF_INET,                         // we're converting an ipv4 address
-            listenerHost.data(),             // input ip address
-            &listeningSocketAddress.sin_addr // where to store the output (a binary ip address)
-            ) != 1) {
-        throw std::invalid_argument("Invalid server IP address");
-    }
-
-    // Request a TCP connection to the server.
-    // blocks until a connection is established or we get a failure
-    if (connect(
-            clientSocket.get(), // file descriptor for the local socket
-            reinterpret_cast<const sockaddr*>(&listeningSocketAddress), // remote server's ip + port
-            sizeof(listeningSocketAddress) // Number of bytes in the address structure (remember, we
-                                           // passed in a pointer)
-            ) == -1) {
-        throwSocketError("Failed to connect to server");
-    }
-
-    return clientSocket;
-}
-
-inline void sendMessageBuffer(const Socket& socket, std::span<const std::byte> messageBuffer) {
-    /*
-     * Send until the entire MessageBuffer has been processed
-     */
-    while (!messageBuffer.empty()) {
-        const ssize_t bytesSent =
-            send(socket.get(),         // Connected socket's file descriptor
-                 messageBuffer.data(), // Pointer to the bytes we want to send
-                 messageBuffer.size(), // Number of bytes to send (for a byte span)
-                 MSG_NOSIGNAL
-                 //  ^ Prevents the OS from raising a SIGPIPE signal (which crashes the
-                 //  program by default) if the remote peer has closed the connection. Instead,
-                 //  send() safely returns -1 and sets errno to EPIPE
-            );
-
-        if (bytesSent == -1) {
-            if (errno == EINTR) {
-                continue; // interrupted system call, retry
-            }
-            throwSocketError("Failed to send message buffer");
-        }
-
-        /*
-         * Not a big deal if we receive nothing on the server side,
-         * since clients are probably just preparing messages
-         *
-         * Something has gone wrong though if we make it this far, yet nothing is sent
-         */
-        if (bytesSent == 0) {
-            throwSocketError("No bytes sent from MessageBuffer");
-        }
-
-        messageBuffer = messageBuffer.subspan(static_cast<size_t>(bytesSent));
-    }
-}
+void sendMessageBuffer(const Socket& socket, std::span<const std::byte> messageBuffer);
 
 class IMessageTransportStrategy {
   public:
@@ -122,8 +58,7 @@ class MarketDataClient {
 
   public:
     explicit MarketDataClient() = default;
-    explicit MarketDataClient(IMessageTransportStrategy& transportStrategy)
-        : transportStrategy(transportStrategy) {};
+    explicit MarketDataClient(IMessageTransportStrategy& transportStrategy);
     void send(const Message& message) const;
 };
 
@@ -134,8 +69,7 @@ class OrderEntryClient {
 
   public:
     explicit OrderEntryClient() = default;
-    explicit OrderEntryClient(IMessageTransportStrategy& transportStrategy)
-        : transportStrategy(transportStrategy) {};
+    explicit OrderEntryClient(IMessageTransportStrategy& transportStrategy);
     void send(const Message& message) const;
 
     // TODO: Implement in M2/M3
@@ -154,9 +88,7 @@ class MessageClients {
   public:
     explicit MessageClients(const std::string_view symbol,
                             IMessageTransportStrategy& marketDataTransportStrategy,
-                            IMessageTransportStrategy& orderEntryTransportStrategy)
-        : symbol(symbol), marketDataTransportStrategy(marketDataTransportStrategy),
-          orderEntryTransportStrategy(orderEntryTransportStrategy) {};
+                            IMessageTransportStrategy& orderEntryTransportStrategy);
     void run(std::stop_token stopToken);
 };
 #endif // SLIPSTREAM_CLIENTS_H

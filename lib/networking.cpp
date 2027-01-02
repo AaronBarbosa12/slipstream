@@ -1,9 +1,84 @@
 #include "networking.h"
 
+#include <arpa/inet.h> // For networking operations
+#include <cerrno>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <print>
+#include <string>
+#include <sys/socket.h>
+#include <system_error>
+#include <unistd.h>
+#include <utility>
+
+[[noreturn]] void throwSocketError(std::string_view message) {
+    throw std::system_error(errno, std::generic_category(), std::string{message});
+}
+
+Socket::Socket(const int fd) : socket_fd(fd) {}
+
+Socket::Socket(Socket&& other) noexcept {
+    socket_fd = std::exchange(other.socket_fd, -1);
+}
+
+Socket& Socket::operator=(Socket&& other) noexcept {
+    if (this != &other) {
+        if (this->socket_fd != -1) {
+            close(this->socket_fd);
+        }
+        this->socket_fd = std::exchange(other.socket_fd, -1);
+    }
+    return *this;
+}
+
+Socket::~Socket() {
+    if (socket_fd != -1) {
+        close(socket_fd);
+    }
+}
+
+int Socket::get() const {
+    return socket_fd;
+}
+
+TCPByteStream::TCPByteStream(const Socket& socket) : socket(socket) {}
+
+std::optional<uint16_t> TCPByteStream::GetData(std::byte* bytePtr, const uint16_t maxLength) {
+    if (maxLength == 0)
+        return 0;
+
+    const ssize_t bytesReceived = recv(socket.get(), // Connected socket's file descriptor
+                                       bytePtr,      // Where to write the incoming bytes
+                                       maxLength,    // Maximum number of bytes to receive
+                                       MSG_DONTWAIT  // Non-blocking
+    );
+    if (bytesReceived == 0) {
+        /*
+         * the remote peer has performed an orderly shutdown
+         * (closed its side of the connection) and no more data will be sent
+         */
+        return std::nullopt;
+    }
+
+    if (bytesReceived == -1) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            // nothing available right now
+            return 0;
+        } else if (errno == EINTR) {
+            // Interrupted system call
+            return 0;
+        } else {
+            // socket error
+            throwSocketError("Failed to receive data");
+        }
+    }
+    return static_cast<uint16_t>(bytesReceived); // we're sure it's not signed at this point
+}
+
+size_t ByteStreamSimulator::getSize() const {
+    return byteStreamSize_;
+}
 
 size_t getMessageSize(const Message& message) {
     return std::visit([](const auto& msg) { return sizeof(msg); }, message);

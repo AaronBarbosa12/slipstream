@@ -24,3 +24,7 @@ Trade::Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty, int64_t 
     std::memcpy(symbol, symbolText.data(), symbolText.size());
     id = currentTradeId++;
 }
+
+const int64_t Trade::getTradeID() const {
+    return id;
+}

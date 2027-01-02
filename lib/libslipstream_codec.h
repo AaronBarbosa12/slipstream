@@ -63,9 +63,7 @@ struct Trade {
     Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty, int64_t px, char aggressor);
     bool operator==(const Trade&) const = default;
 
-    const int64_t getTradeID() const {
-        return id;
-    }
+    const int64_t getTradeID() const;
 
   private:
     inline static constinit int currentTradeId = 0;

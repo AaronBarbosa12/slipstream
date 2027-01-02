@@ -18,11 +18,11 @@ target_compile_definitions(slipstream_codec PRIVATE
 )
 target_link_libraries(slipstream_codec PUBLIC Threads::Threads)
 
-add_executable(slipstream
-        server/main.cpp
-        server/server.cpp
-)
-target_link_libraries(slipstream PRIVATE slipstream_codec CLI11::CLI11)
+add_library(slipstream_server STATIC server/server.cpp)
+target_link_libraries(slipstream_server PUBLIC slipstream_codec)
+
+add_executable(slipstream server/main.cpp)
+target_link_libraries(slipstream PRIVATE slipstream_server CLI11::CLI11)
 
 enable_testing()
 find_package(GTest REQUIRED)
@@ -31,10 +31,11 @@ add_executable(codec_test
         tests/csv_reader_test.cpp
         tests/libslipstream_codec_test.cpp
         tests/networking_test.cpp
+        tests/message_examples.cpp
         tests/l1_book_test.cpp
         tests/vwap_test.cpp
 )
-target_link_libraries(codec_test PRIVATE slipstream_codec GTest::gtest_main)
+target_link_libraries(codec_test PRIVATE slipstream_server GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(codec_test)
