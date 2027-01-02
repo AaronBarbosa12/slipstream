@@ -10,7 +10,7 @@
 TEST(NetworkTest, TestByteStreamSimulator) {
     // Read a few entries from the CSV and see if we can accurately read them out
     // with the ByteStreamHandler
-    CsvReader reader;
+    CsvReader reader("SYNTH3");
     std::vector<Message> records;
     for (int i = 0; i < 4; ++i) {
         const auto record = reader.readNextRecord();
@@ -21,22 +21,29 @@ TEST(NetworkTest, TestByteStreamSimulator) {
     records.emplace_back(HeartbeatExamples::sampleHeartbeat);
     records.emplace_back(SessionControlExamples::sampleSessionControl);
 
-    ByteStreamSimulator byteStreamSimulator(records, {}); // randomly generate some package sizes
-    ByteStreamHandler byteStreamHandler(&byteStreamSimulator);
-
     std::vector<Message> received;
-    byteStreamHandler.start([&received](const Message& msg) { received.push_back(msg); });
+
+    ByteStreamSimulator byteStreamSimulator(records, {}); // randomly generate some package sizes
+    ByteStreamHandler byteStreamHandler(
+        &byteStreamSimulator, [&received](const Message& msg) { received.push_back(msg); });
+
+    const std::size_t totalSize = byteStreamSimulator.getSize();
+    while (byteStreamHandler.processAvailableBytes(totalSize / 2) != StreamStatus::Completed) {
+    }
     EXPECT_EQ(received, records);
 }
 namespace {
 void expectReconstructedMessages(const std::vector<Message>& messages,
                                  const std::vector<size_t>& packetSizes) {
-    ByteStreamSimulator simulator(messages, packetSizes);
-    ByteStreamHandler handler(&simulator);
-
     std::vector<Message> received;
 
-    handler.start([&received](const Message& msg) { received.push_back(msg); });
+    ByteStreamSimulator byteStreamSimulator(messages, packetSizes);
+    ByteStreamHandler byteStreamHandler(
+        &byteStreamSimulator, [&received](const Message& msg) { received.push_back(msg); });
+
+    const std::size_t totalSize = byteStreamSimulator.getSize();
+    while (byteStreamHandler.processAvailableBytes(totalSize) != StreamStatus::Completed) {
+    }
 
     // Verify that every message was reconstructed correctly,
     // in the original order, without duplicates or omissions.
@@ -90,24 +97,52 @@ TEST(NetworkTest, IncompleteFrameAtEOF) {
                                   false // Disable packet size validation
     );
 
-    ByteStreamHandler handler(&simulator);
-
     bool messageReceived = false;
+    ByteStreamHandler handler(&simulator,
+                              [&messageReceived](const Message&) { messageReceived = true; });
 
-    EXPECT_THROW(handler.start([&messageReceived](const Message&) { messageReceived = true; }),
-                 std::runtime_error);
+    auto run = [&handler, &simulator]() -> void {
+        const auto byteStreamSize = simulator.getSize();
+        while (handler.processAvailableBytes(byteStreamSize / 3) != StreamStatus::Completed) {
+        }
+    };
+    EXPECT_THROW(run(), std::runtime_error);
     EXPECT_FALSE(messageReceived);
 }
 
+class TimingTestTransportStrategy : public IMessageTransportStrategy {
+  private:
+    std::stop_source& stopSource;
+    std::vector<std::chrono::steady_clock::time_point>& arrivalTimes;
+    std::vector<std::chrono::nanoseconds>& expectedFlightTimes;
+
+  public:
+    TimingTestTransportStrategy(std::stop_source& stopSource,
+                                std::vector<std::chrono::steady_clock::time_point>& arrivalTimes,
+                                std::vector<std::chrono::nanoseconds>& expectedFlightTimes)
+        : stopSource{stopSource}, arrivalTimes(arrivalTimes),
+          expectedFlightTimes(expectedFlightTimes) {}
+
+    virtual void send(const Message& message) override {
+        arrivalTimes.push_back(std::chrono::steady_clock::now());
+
+        // Stop replay after receiving all expected messages.
+        if (arrivalTimes.size() == expectedFlightTimes.size()) {
+            stopSource.request_stop();
+        }
+    }
+};
 TEST(NetworkTest, TestMessageTimingOffline) {
     // Make sure market data quotes are emitted at the right time
     using namespace std::chrono_literals;
     using Clock = std::chrono::steady_clock;
     constexpr int numEntriesToRead = 5;
 
-    // Read the first `numEntriesToRead` entries and extract their timestamps.
-    CsvReader csvReader{};
-    std::array<std::chrono::nanoseconds, numEntriesToRead> expectedFlightTimes{};
+    // Read the first `numEntriesToRead` entries - compute how long
+    // it should take to receive each message first, extract their timestamps.
+    std::string symbol = "SYNTH2";
+    CsvReader csvReader{symbol};
+    std::vector<std::chrono::nanoseconds> expectedFlightTimes{numEntriesToRead};
     for (auto& timestamp : expectedFlightTimes) {
         const auto record = csvReader.readNextRecord();
         ASSERT_TRUE(record.has_value());
@@ -121,24 +156,16 @@ TEST(NetworkTest, TestMessageTimingOffline) {
         expectedFlightTimes, expectedFlightTimes.begin(),
         [first = expectedFlightTimes.front()](const auto& timestamp) { return timestamp - first; });
 
+    // Perform the actual timing experiment
     std::vector<Clock::time_point> arrivalTimes;
     std::stop_source stopSource;
 
-    auto recordArrival = [&](std::span<const std::byte>) {
-        arrivalTimes.push_back(Clock::now());
-
-        // Stop replay after receiving all expected messages.
-        if (arrivalTimes.size() == expectedFlightTimes.size()) {
-            stopSource.request_stop();
-        }
-    };
-
-    MarketDataClient marketDataClient{recordArrival};
-    OrderEntryClient orderEntryClient{recordArrival};
-    CsvReader csvReaderTwo{};
-
-    TradeQuoteEmitter emitter{&csvReaderTwo, &marketDataClient, &orderEntryClient};
-    emitter.run(stopSource.get_token());
+    TimingTestTransportStrategy marketDataTransportStrategy{stopSource, arrivalTimes,
+                                                            expectedFlightTimes};
+    TimingTestTransportStrategy orderEntryTransportStrategy{stopSource, arrivalTimes,
+                                                            expectedFlightTimes};
+    MessageClients clients{symbol, marketDataTransportStrategy, orderEntryTransportStrategy};
+    clients.run(stopSource.get_token());
 
     ASSERT_EQ(arrivalTimes.size(), expectedFlightTimes.size());
 

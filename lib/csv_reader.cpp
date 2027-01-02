@@ -17,6 +17,7 @@ constexpr int NUM_LINES_CSV_HEADER = 21; // Lines to be skipped
 constexpr auto CSV_PATH = SLIPSTREAM_CSV_PATH;
 // CSV only provides a time of day.
 // Assume all events occurred starting on Jan 1st 2026
+// TODO: INCORRECT IMPLEMENTATION - convert to unix time!!
 const std::chrono::sys_days TRADE_STARTING_DATE = {std::chrono::year{2026} / std::chrono::January /
                                                    1};
 void validateStreamExtraction(std::istream& stream, std::string_view field,
@@ -75,7 +76,6 @@ int64_t parsePriceString(std::string_view priceString) {
     auto wholeValue = parseIntString(priceString.substr(0, decimalPos));
     auto decimalValue = parseIntString(priceString.substr(decimalPos + 1));
 
-    constexpr int64_t WHOLE_PART_SCALE = 10'000;
     constexpr int64_t DECIMAL_PART_SCALE = 100;
     constexpr int64_t MAX_PRICE = std::numeric_limits<int64_t>::max();
 
@@ -90,13 +90,13 @@ int64_t parsePriceString(std::string_view priceString) {
     //
     // We can rearrange this as:
     // wholeValue <= (MAX_PRICE - scaledDecimal) / 10'000
-    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / WHOLE_PART_SCALE;
+    const int64_t maxWholeValue = (MAX_PRICE - scaledDecimal) / PRICE_SCALE;
 
     if (wholeValue > maxWholeValue) {
         throw std::invalid_argument("Price exceeds int64_t range: " + std::string(priceString));
     }
 
-    return wholeValue * WHOLE_PART_SCALE + scaledDecimal;
+    return wholeValue * PRICE_SCALE + scaledDecimal;
 }
 
 uint32_t parseQuantityString(std::string_view quantityString) {
@@ -188,7 +188,7 @@ Message parseCSVRow(std::string_view line) {
     }
 }
 
-CsvReader::CsvReader() {
+CsvReader::CsvReader(std::string_view symbol) : symbol(symbol) {
     // Open the file in read only mode
     fileDescriptor = open(CSV_PATH, O_RDONLY);
 
@@ -278,11 +278,19 @@ const std::string_view CsvReader::getView() const {
 
 std::optional<Message> CsvReader::readNextRecord() {
     std::string line;
-    if (std::getline(stream, line)) {
-        return parseCSVRow(line);
-    }
-    if (stream.eof() && !stream.bad()) {
-        return std::nullopt;
-    }
-    throw std::runtime_error("Failed to read CSV row");
+    // Filter lines by symbol
+    do {
+        std::getline(stream, line);
+
+        if (stream.eof() && !stream.bad()) {
+            return std::nullopt;
+        }
+        // extract symbol
+        CsvFieldCursor csvFieldCursor{line};
+        csvFieldCursor.next(); // skip the timestamp
+        csvFieldCursor.next(); // skip the trade type
+        if (csvFieldCursor.next() == symbol) {
+            return parseCSVRow(line);
+        }
+    } while (true);
 }

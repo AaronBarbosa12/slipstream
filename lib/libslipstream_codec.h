@@ -11,6 +11,12 @@
 #include <utility>
 #include <variant>
 
+inline constexpr int64_t PRICE_SCALE = 10'000;
+
+constexpr double toDisplayPrice(const int64_t price) noexcept {
+    return static_cast<double>(price) / PRICE_SCALE;
+}
+
 enum class FrameType : std::uint8_t {
     Quote = 1,
     Trade = 2,
@@ -20,6 +26,7 @@ enum class FrameType : std::uint8_t {
 };
 
 #pragma pack(push, 1) // Save current alignment and set to 1-byte
+
 // TODO: Make it impossible to initialize these objects in an invalid state
 struct FrameHeader {
     uint16_t body_len;
@@ -56,9 +63,7 @@ struct Trade {
     Trade(std::string_view symbolText, uint64_t ts_ns, uint32_t qty, int64_t px, char aggressor);
     bool operator==(const Trade&) const = default;
 
-    const int64_t getTradeID() const {
-        return id;
-    }
+    const int64_t getTradeID() const;
 
   private:
     inline static constinit int currentTradeId = 0;
@@ -135,6 +140,22 @@ template <SendableMessage T> T byteArrayToMessage(const std::byte* bytesPtr) {
 using Message = std::variant<Quote, Trade, Heartbeat, SessionControl, NewOrder>;
 
 // See definitions in project docs
+constexpr std::size_t getMessageSize(uint8_t messageType) {
+    switch (static_cast<FrameType>(messageType)) {
+    case FrameType::Quote:
+        return sizeof(Quote);
+    case FrameType::Trade:
+        return sizeof(Trade);
+    case FrameType::Heartbeat:
+        return sizeof(Heartbeat);
+    case FrameType::SessionControl:
+        return sizeof(SessionControl);
+    case FrameType::NewOrder:
+        return sizeof(NewOrder);
+    default:
+        throw std::invalid_argument("Unsupported frame type");
+    }
+}
 static_assert(sizeof(FrameHeader) == 4);
 static_assert(sizeof(Quote) == 44);
 static_assert(sizeof(Trade) == 41);

@@ -39,7 +39,7 @@ class CsvReader {
   public:
     std::optional<Message> readNextRecord();
 
-    CsvReader();
+    CsvReader(const std::string_view symbol);
     CsvReader(const CsvReader& other) = delete;
     CsvReader(CsvReader&& other) = delete;
     CsvReader& operator=(const CsvReader& other) = delete;
@@ -57,4 +57,6 @@ class CsvReader {
     const std::string_view getView() const;
     // initialize stream with an empty span - then replace at the end of constructor body
     std::ispanstream stream{std::span<const char>{}};
+
+    const std::string symbol; // instrument to filter on
 };

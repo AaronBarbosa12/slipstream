@@ -63,3 +63,10 @@ TEST(CsvReaderTest, TestQuantityString) {
     constexpr std::uint64_t maxQuantity = std::numeric_limits<std::uint32_t>::max();
     EXPECT_THROW(parseQuantityString(std::to_string(maxQuantity + 1)), std::invalid_argument);
 }
+
+TEST(CsvReaderTest, TestInvalidSymbol) {
+    // Read a few entries from the CSV and see if we can accurately read them out
+    // with the ByteStreamHandler
+    CsvReader reader("SYNTH123312");
+    ASSERT_EQ(reader.readNextRecord(), std::nullopt);
+}

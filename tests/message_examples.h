@@ -1,6 +1,5 @@
 #pragma once
 
-#include <gtest/gtest.h>
 #include <string_view>
 
 #include "../lib/libslipstream_codec.h"
@@ -17,22 +16,13 @@ inline constexpr std::string_view sampleTradeRow = "09:30:00.190,T,SYNTH2,,,,,24
 // Compare individual fields because the trade ID is generated
 // automatically and is not part of the original CSV record
 // trade id incrementing is tested separately in `ParseTradeString`
-inline void expectSampleTrade(const Trade& trade) {
-    EXPECT_EQ(trade.ts_ns, 1'767'259'800'190'000'000ULL);
-    EXPECT_EQ(std::string_view(trade.symbol, sizeof(trade.symbol)),
-              std::string_view("SYNTH2\0\0\0\0\0\0", 12));
-    EXPECT_EQ(trade.px, 2'485'300);
-    EXPECT_EQ(trade.qty, 65u);
-    EXPECT_EQ(trade.aggressor, 'B');
-}
+void expectSampleTrade(const Trade& trade);
 } // namespace TradeExamples
 
 namespace HeartbeatExamples {
 inline constexpr Heartbeat sampleHeartbeat{.ts_ns = 34'201'000'000'000ULL};
 
-inline void expectSampleHeartbeat(const Heartbeat& heartbeat) {
-    EXPECT_EQ(heartbeat, sampleHeartbeat);
-}
+void expectSampleHeartbeat(const Heartbeat& heartbeat);
 } // namespace HeartbeatExamples
 
 namespace SessionControlExamples {
@@ -41,9 +31,7 @@ inline constexpr SessionControl sampleSessionControl{
     .state = 1 // HALT
 };
 
-inline void expectSampleSessionControl(const SessionControl& control) {
-    EXPECT_EQ(control, sampleSessionControl);
-}
+void expectSampleSessionControl(const SessionControl& control);
 } // namespace SessionControlExamples
 
 namespace NewOrderExamples {
@@ -58,7 +46,5 @@ inline constexpr NewOrder sampleNewOrder{
     .limit_px = 2'485'300 // 248.53 scaled by 10,000
 };
 
-inline void expectSampleNewOrder(const NewOrder& order) {
-    EXPECT_EQ(order, sampleNewOrder);
-}
+void expectSampleNewOrder(const NewOrder& order);
 } // namespace NewOrderExamples
